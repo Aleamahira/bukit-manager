@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/krem_pasir</item>
+        <item name="android:statusBarColor">@color/zamrud_tua</item>
+        <item name="android:navigationBarColor">@color/krem_pasir</item>
+        <item name="android:colorAccent">@color/terakota</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

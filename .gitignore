@@ -1,0 +1,26 @@
+# Toolchain & SDK lokal (unduh sendiri, jangan commit)
+toolchain/
+android-sdk/
+jdk-*/
+
+# Hasil build sementara
+build/
+*.apk
+*.aab
+*.dex
+*.class
+classes.jar
+
+# Keystore & rahasia — JANGAN PERNAH commit
+*.keystore
+*.jks
+keystore/
+.env
+*.properties.local
+
+# Lainnya
+__pycache__/
+.DS_Store
+.idea/
+*.iml
+local.properties
