@@ -124,7 +124,229 @@ public final class Store {
             new Theme("Sage Mist", "#EEF2E8", "#FBFCF7", "#DCE4D2",
                     "#234033", "#71806F", "#2F6B4F", "#FFFFFF",
                     "#9DB89A", "#DDE7D2", "#E4EBDA", "#FBFCF7", false),
+            // Bukit Pro (1.2.0, bawaan baru): gelap hijau tua + lime terang,
+            // gaya dashboard referensi user. Ditambah di akhir agar indeks
+            // tema lama (0/1/2) tidak bergeser untuk data lama.
+            new Theme("Bukit Pro", "#0B120C", "#162016", "#2A3A28",
+                    "#F2F5EC", "#9DB09A", "#A3E635", "#14210A",
+                    "#A3E635", "#22331A", "#141E13", "#10180F", true),
     };
+
+    /** Indeks tema Bukit Pro (bawaan sejak 1.2.0). */
+    public static final int THEME_BUKIT_PRO = 3;
+
+    // ---------- platform per slot (1.2.0) ----------
+
+    public static final String[] PLATFORM_NAMES = {"Muse", "Claude", "Gemini", "ChatGPT"};
+    public static final String[] PLATFORM_URLS = {
+            "https://muse.ai", "https://claude.ai",
+            "https://gemini.google.com", "https://chatgpt.com"};
+    public static final String[] PLATFORM_GLYPHS = {"m", "\u2733", "\u2726", "\u25CE"};
+    public static final int PLATFORM_MUSE = 0;
+
+    /** Platform slot: 0 Muse (default data lama), 1 Claude, 2 Gemini, 3 ChatGPT. */
+    public static int slotPlatform(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("platform_" + slot);
+        if (v != null) {
+            try {
+                int i = Integer.parseInt(v);
+                if (i >= 0 && i < PLATFORM_NAMES.length) return i;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return PLATFORM_MUSE;
+    }
+
+    public static void setSlotPlatform(Context ctx, int slot, int platform) {
+        Properties p = loadSettings(ctx);
+        if (platform <= 0) p.remove("platform_" + slot);
+        else p.setProperty("platform_" + slot, String.valueOf(platform));
+        saveSettings(ctx, p);
+    }
+
+    public static int[] allPlatforms(Context ctx) {
+        Properties p = loadSettings(ctx);
+        int[] out = new int[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("platform_" + i);
+            if (v != null) {
+                try {
+                    int x = Integer.parseInt(v);
+                    if (x >= 0 && x < PLATFORM_NAMES.length) out[i] = x;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Tab platform terakhir dipilih di dashboard. */
+    public static int dashboardPlatform(Context ctx) {
+        String v = loadSettings(ctx).getProperty("dash_platform");
+        if (v != null) {
+            try {
+                int i = Integer.parseInt(v);
+                if (i >= 0 && i < PLATFORM_NAMES.length) return i;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return PLATFORM_MUSE;
+    }
+
+    public static void setDashboardPlatform(Context ctx, int platform) {
+        Properties p = loadSettings(ctx);
+        p.setProperty("dash_platform", String.valueOf(platform));
+        saveSettings(ctx, p);
+    }
+
+    // ---------- sisa token manual (1.2.0) ----------
+    // Platform tidak menampilkan sisa token yang bisa dibaca andal dari web,
+    // jadi nilai ini diisi user sendiri. Aplikasi TIDAK mengarang angka.
+
+    /** Teks sisa token isian user (mis. "31B"), atau "" bila belum diisi. */
+    public static String slotToken(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("token_" + slot);
+        return v == null ? "" : v;
+    }
+
+    /** Persen sisa token 0-100 untuk progress bar, atau -1 bila tidak diketahui. */
+    public static int slotTokenPercent(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("tokenPct_" + slot);
+        if (v != null) {
+            try {
+                int i = Integer.parseInt(v);
+                if (i >= 0 && i <= 100) return i;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
+    }
+
+    public static void setSlotToken(Context ctx, int slot, String token, int percent) {
+        Properties p = loadSettings(ctx);
+        if (token == null || token.trim().isEmpty()) p.remove("token_" + slot);
+        else p.setProperty("token_" + slot, token.trim());
+        if (percent < 0 || percent > 100) p.remove("tokenPct_" + slot);
+        else p.setProperty("tokenPct_" + slot, String.valueOf(percent));
+        saveSettings(ctx, p);
+    }
+
+    public static String[] allTokens(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("token_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
+    }
+
+    public static int[] allTokenPercents(Context ctx) {
+        Properties p = loadSettings(ctx);
+        int[] out = new int[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            out[i] = -1;
+            String v = p.getProperty("tokenPct_" + i);
+            if (v != null) {
+                try {
+                    int x = Integer.parseInt(v);
+                    if (x >= 0 && x <= 100) out[i] = x;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
+    // ---------- foto profil slot (1.2.0) ----------
+    // File state/avatar_N.img (JPEG/PNG hasil unduhan scrape atau pilihan
+    // galeri user). Foto manual tidak ditimpa hasil scrape.
+
+    public static File avatarFile(Context ctx, int slot) {
+        return new File(stateDir(ctx), "avatar_" + slot + ".img");
+    }
+
+    public static boolean hasAvatar(Context ctx, int slot) {
+        File f = avatarFile(ctx, slot);
+        return f.exists() && f.length() > 0;
+    }
+
+    public static boolean isAvatarManual(Context ctx, int slot) {
+        return "1".equals(loadSettings(ctx).getProperty("avatarManual_" + slot));
+    }
+
+    /** Simpan foto pilihan user dari galeri (ditandai manual). */
+    public static boolean saveAvatarManual(Context ctx, int slot, byte[] bytes) {
+        if (!writeBytes(avatarFile(ctx, slot), bytes)) return false;
+        Properties p = loadSettings(ctx);
+        p.setProperty("avatarManual_" + slot, "1");
+        saveSettings(ctx, p);
+        return true;
+    }
+
+    /** Simpan foto hasil scrape halaman platform; tidak menimpa foto manual. */
+    public static boolean saveAvatarScraped(Context ctx, int slot, byte[] bytes) {
+        if (isAvatarManual(ctx, slot)) return false;
+        return writeBytes(avatarFile(ctx, slot), bytes);
+    }
+
+    public static void deleteAvatar(Context ctx, int slot) {
+        File f = avatarFile(ctx, slot);
+        if (f.exists()) f.delete();
+        Properties p = loadSettings(ctx);
+        p.remove("avatarManual_" + slot);
+        saveSettings(ctx, p);
+    }
+
+    private static boolean writeBytes(File f, byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > 5_000_000) return false;
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(bytes);
+            out.flush();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Nama profil hasil scrape halaman platform. Dipakai hanya bila slot
+     * belum diberi nama manual; nama otomatis boleh diperbarui scrape
+     * berikutnya, nama manual user tidak pernah ditimpa.
+     */
+    public static void setScrapedProfileName(Context ctx, int slot, String name) {
+        if (name == null) return;
+        String n = name.trim();
+        if (n.isEmpty() || n.length() > 60) return;
+        Properties p = loadSettings(ctx);
+        boolean manual = p.getProperty("name_" + slot) != null
+                && !"1".equals(p.getProperty("nameAuto_" + slot));
+        if (manual) return;
+        p.setProperty("name_" + slot, n);
+        p.setProperty("nameAuto_" + slot, "1");
+        saveSettings(ctx, p);
+    }
+
+    /** Info pemakaian terakhir terlihat di halaman slot (best-effort, berlabel waktu). */
+    public static void setUsageInfo(Context ctx, int slot, String info) {
+        if (info == null || info.trim().isEmpty() || info.length() > 80) return;
+        Properties p = loadSettings(ctx);
+        p.setProperty("usage_" + slot, info.trim());
+        p.setProperty("usageAt_" + slot, String.valueOf(System.currentTimeMillis()));
+        saveSettings(ctx, p);
+    }
+
+    public static String usageInfo(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("usage_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static long usageInfoAt(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("usageAt_" + slot);
+        if (v == null) return 0;
+        try { return Long.parseLong(v); } catch (NumberFormatException e) { return 0; }
+    }
+
 
     private Store() {}
 
@@ -205,8 +427,13 @@ public final class Store {
 
     public static void setSlotName(Context ctx, int slot, String name) {
         Properties p = loadSettings(ctx);
-        if (name == null || name.trim().isEmpty()) p.remove("name_" + slot);
-        else p.setProperty("name_" + slot, name.trim());
+        if (name == null || name.trim().isEmpty()) {
+            p.remove("name_" + slot);
+            p.remove("nameAuto_" + slot);
+        } else {
+            p.setProperty("name_" + slot, name.trim());
+            p.remove("nameAuto_" + slot); // nama manual: tidak ditimpa scrape
+        }
         saveSettings(ctx, p);
     }
 
@@ -271,22 +498,28 @@ public final class Store {
     // ---------- tema ----------
 
     public static Theme theme(Context ctx) {
-        String v = loadSettings(ctx).getProperty("theme");
-        int i = 0;
-        if (v != null) {
-            try { i = Integer.parseInt(v); } catch (NumberFormatException ignored) {}
-        }
-        if (i < 0 || i >= THEMES.length) i = 0;
-        return THEMES[i];
+        return THEMES[themeIndex(ctx)];
     }
 
     public static int themeIndex(Context ctx) {
         String v = loadSettings(ctx).getProperty("theme");
-        int i = 0;
-        if (v != null) {
-            try { i = Integer.parseInt(v); } catch (NumberFormatException ignored) {}
-        }
-        return (i < 0 || i >= THEMES.length) ? 0 : i;
+        if (v == null) return THEME_BUKIT_PRO; // bawaan sejak 1.2.0
+        int i = THEME_BUKIT_PRO;
+        try { i = Integer.parseInt(v); } catch (NumberFormatException ignored) {}
+        return (i < 0 || i >= THEMES.length) ? THEME_BUKIT_PRO : i;
+    }
+
+    /**
+     * Migrasi sekali ke 1.2.0: jadikan Bukit Pro tema aktif agar tampilan
+     * baru langsung terlihat. Setelah itu user bebas ganti tema lagi di
+     * Pengaturan dan pilihannya tidak ditimpa migrasi.
+     */
+    public static void migrateTheme120(Context ctx) {
+        Properties p = loadSettings(ctx);
+        if ("1".equals(p.getProperty("theme_migrated_120"))) return;
+        p.setProperty("theme", String.valueOf(THEME_BUKIT_PRO));
+        p.setProperty("theme_migrated_120", "1");
+        saveSettings(ctx, p);
     }
 
     public static void setTheme(Context ctx, int index) {
@@ -564,7 +797,7 @@ public final class Store {
         Properties p = loadSettings(ctx);
         JSONObject root = new JSONObject();
         root.put("app", "Bukit Manager");
-        root.put("backupVersion", 1);
+        root.put("backupVersion", 2);
         root.put("exportedAt", System.currentTimeMillis());
         root.put("theme", themeIndex(ctx));
         JSONArray slots = new JSONArray();
@@ -581,6 +814,12 @@ public final class Store {
                 o.put("group", group);
                 o.put("groupColor", groupColorIndex(ctx, i));
             }
+            int platform = slotPlatform(ctx, i);
+            if (platform != PLATFORM_MUSE) o.put("platform", platform);
+            String token = p.getProperty("token_" + i);
+            if (token != null && !token.isEmpty()) o.put("token", token);
+            int tokenPct = slotTokenPercent(ctx, i);
+            if (tokenPct >= 0) o.put("tokenPercent", tokenPct);
             if (o.length() > 1) slots.put(o);
         }
         root.put("slots", slots);
@@ -618,14 +857,17 @@ public final class Store {
         for (String k : p.stringPropertyNames()) {
             if (k.startsWith("name_") || k.startsWith("color_") || k.startsWith("fav_")
                     || k.startsWith("group_") || k.startsWith("groupColor_")
+                    || k.startsWith("platform_") || k.startsWith("token_")
+                    || k.startsWith("tokenPct_")
                     || k.startsWith("template_") || k.equals("theme")) {
                 remove.add(k);
             }
         }
         for (String k : remove) p.remove(k);
-        int theme = root.optInt("theme", 0);
+        int theme = root.optInt("theme", THEME_BUKIT_PRO);
         if (theme >= 0 && theme < THEMES.length) {
             p.setProperty("theme", String.valueOf(theme));
+            p.setProperty("theme_migrated_120", "1");
         }
         JSONArray slots = root.optJSONArray("slots");
         if (slots != null) {
@@ -651,6 +893,18 @@ public final class Store {
                     int gc = o.optInt("groupColor", 0);
                     if (gc >= 0 && gc < GROUP_COLORS.length) {
                         p.setProperty("groupColor_" + slot, String.valueOf(gc));
+                    }
+                }
+                int platform = o.optInt("platform", 0);
+                if (platform > 0 && platform < PLATFORM_NAMES.length) {
+                    p.setProperty("platform_" + slot, String.valueOf(platform));
+                }
+                String token = o.optString("token", "");
+                if (!token.isEmpty()) p.setProperty("token_" + slot, token);
+                if (o.has("tokenPercent")) {
+                    int pct = o.optInt("tokenPercent", -1);
+                    if (pct >= 0 && pct <= 100) {
+                        p.setProperty("tokenPct_" + slot, String.valueOf(pct));
                     }
                 }
             }

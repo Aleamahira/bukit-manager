@@ -155,6 +155,18 @@ public final class Ui {
             addTargetOption(ctx, th, targets, targetSlots, targetLabels,
                     "Favorit saja (" + favList.size() + ")", favList, "Favorit", false);
         }
+        int[] platforms = Store.allPlatforms(ctx);
+        for (int pf = 0; pf < Store.PLATFORM_NAMES.length; pf++) {
+            List<Integer> members = new ArrayList<>();
+            for (int i = 1; i <= Store.SLOT_COUNT; i++) {
+                if (platforms[i] == pf) members.add(i);
+            }
+            if (!members.isEmpty() && members.size() < Store.SLOT_COUNT) {
+                addTargetOption(ctx, th, targets, targetSlots, targetLabels,
+                        "Platform " + Store.PLATFORM_NAMES[pf] + " (" + members.size() + ")",
+                        members, Store.PLATFORM_NAMES[pf], false);
+            }
+        }
         for (String g : groupNames) {
             List<Integer> members = new ArrayList<>();
             for (int i = 1; i <= Store.SLOT_COUNT; i++) {
@@ -312,15 +324,25 @@ public final class Ui {
 
     // ---------------- Edit slot: nama, favorit, grup, warna ----------------
 
+    /** Pemilih foto galeri disediakan Activity pemanggil (SAF OpenDocument). */
+    public interface PhotoPicker {
+        void pickPhoto(int slot);
+    }
+
     public static void showEditSlotDialog(Context ctx, int slot, Runnable afterSave) {
+        showEditSlotDialog(ctx, slot, afterSave, null);
+    }
+
+    public static void showEditSlotDialog(Context ctx, int slot, Runnable afterSave,
+                                          PhotoPicker photoPicker) {
         Store.Theme th = Store.theme(ctx);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(ctx, 20), dp(ctx, 6), dp(ctx, 20), dp(ctx, 4));
 
-        TextView nameLabel = text(ctx, "Nama Muse / nama akun", 13, th.textMuted, true);
+        TextView nameLabel = text(ctx, "Nama akun", 13, th.textMuted, true);
         box.addView(nameLabel);
-        EditText nameInput = input(ctx, th, "Contoh: Muse Kerja 1");
+        EditText nameInput = input(ctx, th, "Contoh: Muse 1 / Kerja 1");
         nameInput.setText(Store.slotName(ctx, slot));
         nameInput.setSelectAllOnFocus(true);
         nameInput.setSingleLine(true);
@@ -354,11 +376,108 @@ public final class Ui {
         final int[] chosenAvatar = {Store.avatarColorIndex(ctx, slot)};
         box.addView(swatchRows(ctx, Store.AVATAR_COLORS, chosenAvatar), topMargin(ctx, 6));
 
+        // Platform slot (Muse/Claude/Gemini/ChatGPT).
+        TextView platformLabel = text(ctx, "Platform akun ini", 13, th.textMuted, true);
+        box.addView(platformLabel, topMargin(ctx, 16));
+        final int[] chosenPlatform = {Store.slotPlatform(ctx, slot)};
+        LinearLayout platformRow = new LinearLayout(ctx);
+        platformRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button[] platformBtns = new Button[Store.PLATFORM_NAMES.length];
+        for (int i = 0; i < Store.PLATFORM_NAMES.length; i++) {
+            final int pf = i;
+            Button b = pillButton(ctx,
+                    Store.PLATFORM_GLYPHS[i] + " " + Store.PLATFORM_NAMES[i],
+                    th.sagePale, th.text);
+            b.setTextSize(11);
+            b.setPadding(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
+            b.setOnClickListener(v -> {
+                chosenPlatform[0] = pf;
+                refreshPlatformButtons(th, platformBtns, chosenPlatform[0]);
+            });
+            platformBtns[i] = b;
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0,
+                    dp(ctx, 40), 1f);
+            if (i > 0) pp.leftMargin = dp(ctx, 6);
+            platformRow.addView(b, pp);
+        }
+        refreshPlatformButtons(th, platformBtns, chosenPlatform[0]);
+        box.addView(platformRow, topMargin(ctx, 6));
+        box.addView(text(ctx,
+                "Slot membuka situs platform terpilih; sesi login tetap terpisah per slot. "
+                        + "Ganti platform tidak menghapus sesi lama, tapi akun di slot ini "
+                        + "sebaiknya satu platform saja.",
+                11, th.textMuted, false), topMargin(ctx, 6));
+
+        // Sisa token manual (platform tidak menampilkan angka yang bisa dibaca andal).
+        TextView tokenLabel = text(ctx, "Sisa token (diisi manual)", 13, th.textMuted, true);
+        box.addView(tokenLabel, topMargin(ctx, 16));
+        LinearLayout tokenRow = new LinearLayout(ctx);
+        tokenRow.setOrientation(LinearLayout.HORIZONTAL);
+        EditText tokenInput = input(ctx, th, "Mis. 31B");
+        tokenInput.setText(Store.slotToken(ctx, slot));
+        tokenInput.setSingleLine(true);
+        tokenRow.addView(tokenInput, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f));
+        EditText pctInput = input(ctx, th, "% sisa");
+        int curPct = Store.slotTokenPercent(ctx, slot);
+        if (curPct >= 0) pctInput.setText(String.valueOf(curPct));
+        pctInput.setSingleLine(true);
+        pctInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams pctLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        pctLp.leftMargin = dp(ctx, 8);
+        tokenRow.addView(pctInput, pctLp);
+        box.addView(tokenRow, topMargin(ctx, 6));
+        String usage = Store.usageInfo(ctx, slot);
+        String tokenHelp = "Muse dan platform lain tidak menampilkan sisa token yang bisa "
+                + "dibaca otomatis dari web, jadi isi sendiri dari halaman akunmu; "
+                + "persen mengisi progress bar di kartu. Kosongkan bila tidak tahu.";
+        if (!usage.isEmpty()) {
+            tokenHelp += "\nTerakhir terlihat di halaman slot: " + usage;
+        }
+        box.addView(text(ctx, tokenHelp, 11, th.textMuted, false), topMargin(ctx, 6));
+
+        // Foto profil: otomatis dari halaman platform bila ditemukan, atau manual.
+        TextView photoLabel = text(ctx, "Foto profil", 13, th.textMuted, true);
+        box.addView(photoLabel, topMargin(ctx, 16));
+        box.addView(text(ctx,
+                Store.hasAvatar(ctx, slot)
+                        ? (Store.isAvatarManual(ctx, slot)
+                                ? "Foto saat ini: pilihanmu dari galeri."
+                                : "Foto saat ini: diambil otomatis dari akun yang login di slot ini.")
+                        : "Belum ada foto. Foto diambil otomatis dari akun yang login "
+                                + "saat slot dibuka, atau pilih sendiri dari galeri.",
+                11, th.textMuted, false), topMargin(ctx, 4));
+        LinearLayout photoRow = new LinearLayout(ctx);
+        photoRow.setOrientation(LinearLayout.HORIZONTAL);
+        if (photoPicker != null) {
+            Button pick = pillButton(ctx, "Pilih foto dari galeri", th.sagePale,
+                    th.dark ? th.text : th.primary);
+            pick.setTextSize(12);
+            pick.setOnClickListener(v -> photoPicker.pickPhoto(slot));
+            photoRow.addView(pick);
+        }
+        if (Store.hasAvatar(ctx, slot)) {
+            Button del = pillButton(ctx, "Hapus foto", Color.TRANSPARENT, th.textMuted);
+            del.setTextSize(12);
+            del.setOnClickListener(v -> {
+                Store.deleteAvatar(ctx, slot);
+                Toast.makeText(ctx, "Foto profil dihapus", Toast.LENGTH_SHORT).show();
+                if (afterSave != null) afterSave.run();
+            });
+            LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            dp2.leftMargin = dp(ctx, 8);
+            photoRow.addView(del, dp2);
+        }
+        if (photoRow.getChildCount() > 0) box.addView(photoRow, topMargin(ctx, 8));
+
         ScrollView scroll = new ScrollView(ctx);
         scroll.addView(box);
 
         AlertDialog dialog = dialogBuilder(ctx, th)
-                .setTitle("Edit Nama Muse \u2014 Slot " + slot)
+                .setTitle("Edit Akun \u2014 Slot " + slot)
                 .setView(scroll)
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Simpan", (d, w) -> {
@@ -367,6 +486,17 @@ public final class Ui {
                     Store.setSlotGroup(ctx, slot, groupInput.getText().toString(),
                             chosenGroupColor[0]);
                     Store.setAvatarColor(ctx, slot, chosenAvatar[0]);
+                    Store.setSlotPlatform(ctx, slot, chosenPlatform[0]);
+                    int pct = -1;
+                    String pctText = pctInput.getText().toString().trim();
+                    if (!pctText.isEmpty()) {
+                        try {
+                            pct = Math.max(0, Math.min(100, Integer.parseInt(pctText)));
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    Store.setSlotToken(ctx, slot,
+                            tokenInput.getText().toString(), pct);
                     if (afterSave != null) afterSave.run();
                 })
                 .create();
@@ -378,6 +508,19 @@ public final class Ui {
         // Kolom nama langsung fokus, teks terpilih, keyboard muncul.
         nameInput.requestFocus();
         nameInput.selectAll();
+    }
+
+    private static void refreshPlatformButtons(Store.Theme th, Button[] btns, int chosen) {
+        for (int i = 0; i < btns.length; i++) {
+            if (i == chosen) {
+                btns[i].setBackground(rounded(th.primary, 999, btns[i].getContext()));
+                btns[i].setTextColor(th.onPrimary);
+            } else {
+                btns[i].setBackground(roundedStroke(th.sagePale, th.cardStroke, 1, 999,
+                        btns[i].getContext()));
+                btns[i].setTextColor(th.text);
+            }
+        }
     }
 
     /** Dua baris lingkaran warna; chosen[0] diperbarui saat diklik. */

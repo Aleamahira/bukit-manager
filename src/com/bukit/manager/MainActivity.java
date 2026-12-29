@@ -2,8 +2,19 @@ package com.bukit.manager;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -15,6 +26,7 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -24,6 +36,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -36,26 +49,37 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager — desain terang ivory emerald yang tenang.
- * Halaman Akun (200 slot, pencarian, filter favorit/grup, ringkasan),
- * Monitor, dan Pengaturan (tema, backup, cek update).
+ * Dashboard Bukit Manager 1.2.0 — tampilan grid gaya referensi user
+ * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
+ * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
+ * grid 2 kolom kartu akun: foto profil, status, sisa token manual),
+ * Monitor, VPN (status + jalan pintas Urban VPN), Sesi, Pengaturan.
  */
 public class MainActivity extends Activity {
 
     private Store.Theme theme;
     private FrameLayout content;
     private LinearLayout navBar;
-    private int tab = 0; // 0 Akun, 1 Monitor, 2 Pengaturan
+    private int tab = 0; // 0 Akun, 1 Monitor, 2 VPN, 3 Sesi, 4 Pengaturan
     private String query = "";
     private String filter = "all"; // all | fav | recent | unopened | group:<nama>
+    private int platform = Store.PLATFORM_MUSE;
+    private int pendingPhotoSlot = 0;
 
-    private static final String[] TAB_LABELS = {"Akun", "Monitor", "Pengaturan"};
+    private static final String[] TAB_LABELS = {"Akun", "Monitor", "VPN", "Sesi", "Pengaturan"};
+    private static final String[] TAB_ICONS = {"\uD83D\uDC64", "\uD83D\uDCC8",
+            "\uD83D\uDEE1", "\uD83D\uDDC2", "\u2699"};
     private static final int REQ_EXPORT = 2001;
     private static final int REQ_IMPORT = 2002;
+    private static final int REQ_PHOTO = 2003;
+    private static final String URBAN_VPN_PACKAGE = "com.urbanvpn.android";
+    private static final String URBAN_VPN_PREMIUM_PACKAGE = "com.urbanvpn.premium.android";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Store.migrateTheme120(this);
+        platform = Store.dashboardPlatform(this);
         buildUi();
         UpdateCheck.checkQuietly(this);
     }
@@ -100,15 +124,16 @@ public class MainActivity extends Activity {
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int idx = i;
             Button b = new Button(this);
-            b.setText(TAB_LABELS[i]);
+            b.setText(TAB_ICONS[i] + "\n" + TAB_LABELS[i]);
             b.setAllCaps(false);
-            b.setTextSize(13);
+            b.setTextSize(10);
+            b.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
             b.setMinHeight(0);
             b.setMinimumHeight(0);
             b.setStateListAnimator(null);
             b.setOnClickListener(v -> showTab(idx));
             navBar.addView(b, new LinearLayout.LayoutParams(0,
-                    Ui.dp(this, 38), 1f));
+                    Ui.dp(this, 46), 1f));
         }
         navWrap.addView(navBar);
         root.addView(navWrap);
@@ -117,45 +142,38 @@ public class MainActivity extends Activity {
     }
 
     private View buildHeader() {
-        // Header ringkas satu baris agar daftar akun naik ke atas:
-        // logo kecil + wordmark/subjudul di kiri, Broadcast di kanan.
+        // Header satu baris gaya referensi: BUKIT (terang) MANAGER (aksen)
+        // + tombol lonceng untuk cek update. Tetap ringkas.
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 8),
-                Ui.dp(this, 16), Ui.dp(this, 4));
+        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 10),
+                Ui.dp(this, 16), Ui.dp(this, 2));
 
-        ImageView logo = new ImageView(this);
-        int logoRes = getResources().getIdentifier(
-                "logo_header", "drawable", getPackageName());
-        if (logoRes != 0) logo.setImageResource(logoRes);
-        logo.setContentDescription("Logo Bukit Manager");
-        header.addView(logo, new LinearLayout.LayoutParams(
-                Ui.dp(this, 38), Ui.dp(this, 38)));
+        TextView bukit = Ui.text(this, "BUKIT ", 19, theme.text, true);
+        bukit.setLetterSpacing(0.04f);
+        header.addView(bukit);
+        TextView manager = Ui.text(this, "MANAGER", 19,
+                theme.dark ? theme.primary : theme.primary, true);
+        manager.setLetterSpacing(0.04f);
+        header.addView(manager, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = Ui.serifText(this, "BUKIT MANAGER", 17,
-                theme.dark ? theme.text : theme.primary);
-        title.setLetterSpacing(0.10f);
-        texts.addView(title);
-        TextView sub = Ui.text(this, Store.SLOT_COUNT + " slot akun Muse",
-                11, theme.textMuted, false);
-        texts.addView(sub);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tp.leftMargin = Ui.dp(this, 10);
-        header.addView(texts, tp);
-
-        Button broadcast = Ui.pillButton(this, "Broadcast", theme.sagePale,
-                theme.dark ? theme.text : theme.primary);
-        broadcast.setTextSize(12);
-        broadcast.setPadding(Ui.dp(this, 14), Ui.dp(this, 6),
-                Ui.dp(this, 14), Ui.dp(this, 6));
-        broadcast.setOnClickListener(v ->
-                Ui.showBroadcastDialog(this, () -> showTab(tab)));
-        header.addView(broadcast, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 38)));
+        Button bell = new Button(this);
+        bell.setText("\uD83D\uDD14");
+        bell.setTextSize(15);
+        bell.setAllCaps(false);
+        bell.setPadding(0, 0, 0, 0);
+        bell.setMinWidth(0);
+        bell.setMinimumWidth(0);
+        bell.setMinHeight(0);
+        bell.setMinimumHeight(0);
+        bell.setStateListAnimator(null);
+        bell.setContentDescription("Cek update");
+        bell.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 999, this));
+        bell.setOnClickListener(v -> UpdateCheck.checkManually(this));
+        header.addView(bell, new LinearLayout.LayoutParams(
+                Ui.dp(this, 40), Ui.dp(this, 40)));
         return header;
     }
 
@@ -166,8 +184,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < navBar.getChildCount(); i++) {
             Button b = (Button) navBar.getChildAt(i);
             if (i == tab) {
-                b.setBackground(Ui.rounded(theme.sagePale, 999, this));
-                b.setTextColor(theme.dark ? theme.text : theme.primary);
+                b.setBackground(Ui.rounded(theme.primary, 999, this));
+                b.setTextColor(theme.onPrimary);
                 b.setTypeface(Typeface.DEFAULT_BOLD);
             } else {
                 b.setBackgroundColor(Color.TRANSPARENT);
@@ -176,8 +194,14 @@ public class MainActivity extends Activity {
             }
         }
         content.removeAllViews();
-        View page = tab == 0 ? buildAccountsPage()
-                : tab == 1 ? buildMonitorPage() : buildSettingsPage();
+        View page;
+        switch (tab) {
+            case 1: page = buildMonitorPage(); break;
+            case 2: page = buildVpnPage(); break;
+            case 3: page = buildSessionsPage(); break;
+            case 4: page = buildSettingsPage(); break;
+            default: page = buildAccountsPage(); break;
+        }
         content.addView(page);
     }
 
@@ -186,53 +210,107 @@ public class MainActivity extends Activity {
     private View buildAccountsPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14), 0);
+        page.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), 0);
 
-        // Pencarian pill sage pucat.
-        EditText search = Ui.input(this, theme, "Cari slot akun…");
+        long[] last = Store.allLastOpened(this);
+        int[] platforms = Store.allPlatforms(this);
+        int usedPlatform = 0, usedTotal = 0, assignedPlatform = 0;
+        for (int i = 1; i <= Store.SLOT_COUNT; i++) {
+            if (last[i] > 0) {
+                usedTotal++;
+                if (platforms[i] == platform) usedPlatform++;
+            }
+            if (platforms[i] == platform) assignedPlatform++;
+        }
+
+        // Kartu ringkasan + tab platform (ringkas, gaya referensi).
+        page.addView(buildSummaryCard(usedPlatform, usedTotal, assignedPlatform));
+
+        // Dua tombol sejajar: Broadcast + Bukit Talk.
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button broadcast = Ui.pillButton(this, "\u25B6  Broadcast", theme.card, theme.text);
+        broadcast.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 16, this));
+        broadcast.setTextSize(13);
+        broadcast.setOnClickListener(v ->
+                Ui.showBroadcastDialog(this, () -> showTab(0)));
+        actions.addView(broadcast, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        Button talk = Ui.pillButton(this, "\uD83D\uDCAC  Bukit Talk", theme.card, theme.text);
+        talk.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 16, this));
+        talk.setTextSize(13);
+        talk.setOnClickListener(v -> showBukitTalk());
+        LinearLayout.LayoutParams talkLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f);
+        talkLp.leftMargin = Ui.dp(this, 10);
+        actions.addView(talk, talkLp);
+        page.addView(actions, marginTop(10));
+
+        // Pencarian ramping.
+        EditText search = Ui.input(this, theme, "Cari akun " + Store.PLATFORM_NAMES[platform] + "\u2026");
         search.setSingleLine(true);
         search.setBackground(Ui.roundedStroke(theme.searchBg, theme.cardStroke, 1, 999, this));
-        search.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        search.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 6));
         if (!query.isEmpty()) search.setText(query);
         page.addView(search, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)));
+        // margin atas pencarian
+        ((LinearLayout.LayoutParams) search.getLayoutParams()).topMargin = Ui.dp(this, 10);
 
-        // Kartu ringkasan slot terpakai.
-        long[] last = Store.allLastOpened(this);
-        int used = 0;
-        for (int i = 1; i <= Store.SLOT_COUNT; i++) if (last[i] > 0) used++;
-        page.addView(buildSummaryCard(used), marginTop(6));
-
-        // Judul + jumlah slot dalam satu baris ringkas.
+        // Judul + jumlah terhubung.
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView listTitle = Ui.serifText(this, "Daftar Akun", 17,
-                theme.dark ? theme.text : theme.primary);
+        TextView listTitle = Ui.text(this, "Akun " + Store.PLATFORM_NAMES[platform],
+                17, theme.text, true);
         titleRow.addView(listTitle, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView count = Ui.text(this, "", 11, theme.textMuted, false);
+        TextView count = Ui.text(this, usedPlatform + " terhubung", 11, theme.textMuted, false);
         count.setGravity(Gravity.END);
         titleRow.addView(count);
-        page.addView(titleRow, marginTop(8));
+        page.addView(titleRow, marginTop(10));
 
-        // Chip filter: Semua / Favorit / Terakhir dibuka / Belum dibuka / grup.
+        // Chip filter ramping.
         page.addView(buildFilterChips(), marginTop(4));
 
-        SlotAdapter adapter = new SlotAdapter(count);
-        ListView list = new ListView(this);
-        list.setDivider(null);
-        list.setDividerHeight(Ui.dp(this, 8));
-        list.setClipToPadding(false);
-        list.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, pos, id) ->
+        // Keadaan kosong platform (mis. belum ada slot Claude).
+        LinearLayout emptyBox = new LinearLayout(this);
+        emptyBox.setOrientation(LinearLayout.VERTICAL);
+        emptyBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        emptyBox.setPadding(Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18));
+        emptyBox.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 18, this));
+        TextView emptyText = Ui.text(this,
+                "Belum ada slot " + Store.PLATFORM_NAMES[platform] + " yang cocok.\n"
+                        + "Jadikan slot kosong berikutnya akun "
+                        + Store.PLATFORM_NAMES[platform] + ", atau ubah platform slot "
+                        + "lewat menu \u22EE \u2192 Edit pada kartu akun.",
+                13, theme.textMuted, false);
+        emptyText.setGravity(Gravity.CENTER);
+        emptyBox.addView(emptyText);
+        Button assign = Ui.pillButton(this,
+                "Buat slot " + Store.PLATFORM_NAMES[platform] + " & buka",
+                theme.primary, theme.onPrimary);
+        assign.setOnClickListener(v -> assignNextEmptySlot());
+        LinearLayout.LayoutParams assignLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 42));
+        assignLp.topMargin = Ui.dp(this, 12);
+        emptyBox.addView(assign, assignLp);
+        emptyBox.setVisibility(View.GONE);
+        page.addView(emptyBox, marginTop(8));
+
+        SlotAdapter adapter = new SlotAdapter(count, emptyBox, usedPlatform);
+        GridView grid = new GridView(this);
+        grid.setNumColumns(2);
+        grid.setHorizontalSpacing(Ui.dp(this, 8));
+        grid.setVerticalSpacing(Ui.dp(this, 8));
+        grid.setClipToPadding(false);
+        grid.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
+        grid.setAdapter(adapter);
+        grid.setOnItemClickListener((parent, view, pos, id) ->
                 openSlot(adapter.slotAt(pos)));
-        list.setOnItemLongClickListener((parent, view, pos, id) -> {
-            Ui.showEditSlotDialog(this, adapter.slotAt(pos), () -> showTab(0));
+        grid.setOnItemLongClickListener((parent, view, pos, id) -> {
+            editSlot(adapter.slotAt(pos));
             return true;
         });
-        page.addView(list, new LinearLayout.LayoutParams(
+        page.addView(grid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         search.addTextChangedListener(new TextWatcher() {
@@ -247,6 +325,77 @@ public class MainActivity extends Activity {
         return page;
     }
 
+    /** Jadikan slot kosong pertama platform terpilih lalu buka. */
+    private void assignNextEmptySlot() {
+        long[] last = Store.allLastOpened(this);
+        int[] platforms = Store.allPlatforms(this);
+        for (int i = 1; i <= Store.SLOT_COUNT; i++) {
+            if (last[i] == 0 && platforms[i] == Store.PLATFORM_MUSE) {
+                Store.setSlotPlatform(this, i, platform);
+                Toast.makeText(this, "Slot " + i + " jadi akun "
+                        + Store.PLATFORM_NAMES[platform], Toast.LENGTH_SHORT).show();
+                openSlot(i);
+                return;
+            }
+        }
+        Toast.makeText(this, "Tidak ada slot kosong tersisa", Toast.LENGTH_LONG).show();
+    }
+
+    private void editSlot(int slot) {
+        Ui.showEditSlotDialog(this, slot, () -> showTab(tab), this::startPhotoPicker);
+    }
+
+    /** Pilih foto profil dari galeri (SAF), disalin ke penyimpanan internal. */
+    private void startPhotoPicker(int slot) {
+        pendingPhotoSlot = slot;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, REQ_PHOTO);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak ada aplikasi pemilih foto",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
+     * Bukit Talk: jalan pintas jujur — tidak ada chat antar-akun sungguhan,
+     * jadi isinya broadcast cepat + akun aktif terakhir untuk dibuka.
+     */
+    private void showBukitTalk() {
+        long[] last = Store.allLastOpened(this);
+        String[] names = Store.allNames(this);
+        int[] platforms = Store.allPlatforms(this);
+        List<Integer> recent = new ArrayList<>();
+        for (int i = 1; i <= Store.SLOT_COUNT; i++) if (last[i] > 0) recent.add(i);
+        Collections.sort(recent, (a, b) -> Long.compare(last[b], last[a]));
+        if (recent.size() > 8) recent = recent.subList(0, 8);
+
+        List<String> items = new ArrayList<>();
+        items.add("\uD83D\uDCE3  Broadcast ke banyak akun\u2026");
+        for (int slot : recent) {
+            items.add(Store.PLATFORM_GLYPHS[platforms[slot]] + "  " + names[slot]
+                    + "  \u2022  " + Store.PLATFORM_NAMES[platforms[slot]]
+                    + "  \u2022  " + relativeDay(last[slot]));
+        }
+        if (recent.isEmpty()) items.add("Belum ada akun yang pernah dibuka");
+        final List<Integer> recentFinal = recent;
+        Ui.dialogBuilder(this, theme)
+                .setTitle("Bukit Talk")
+                .setMessage("Kirim satu pesan ke banyak akun lewat Broadcast, "
+                        + "atau buka cepat akun yang terakhir aktif:")
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) {
+                        Ui.showBroadcastDialog(this, () -> showTab(tab));
+                    } else if (which - 1 < recentFinal.size()) {
+                        openSlot(recentFinal.get(which - 1));
+                    }
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
     private LinearLayout.LayoutParams marginTop(int dpVal) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -254,44 +403,125 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    private View buildSummaryCard(int used) {
-        // Strip ringkasan tipis satu baris + progress bar.
+    private View buildSummaryCard(int usedPlatform, int usedTotal, int assignedPlatform) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 14, this));
-        card.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        new int[]{theme.card, theme.sagePale});
+        bg.setCornerRadius(Ui.dp(this, 22));
+        bg.setStroke(Math.max(1, Ui.dp(this, 1)), theme.cardStroke);
+        card.setBackground(bg);
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+
+        card.addView(Ui.text(this, "RINGKASAN AKUN", 10, theme.textMuted, true));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = Ui.text(this,
-                "Slot terpakai " + used + "/" + Store.SLOT_COUNT,
-                12, theme.dark ? theme.text : theme.primary, true);
-        row.addView(label, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView avail = Ui.text(this,
-                (Store.SLOT_COUNT - used) + " tersedia", 11, theme.textMuted, false);
-        avail.setGravity(Gravity.END);
-        row.addView(avail);
-        card.addView(row);
+        RingView ring = new RingView(this, theme,
+                usedPlatform, assignedPlatform, Store.PLATFORM_GLYPHS[platform]);
+        row.addView(ring, new LinearLayout.LayoutParams(Ui.dp(this, 66), Ui.dp(this, 66)));
 
-        FrameLayout bar = new FrameLayout(this);
-        bar.setBackground(Ui.rounded(theme.sagePale, 999, this));
-        View fill = new View(this);
-        fill.setBackground(Ui.rounded(theme.primary, 999, this));
-        FrameLayout.LayoutParams fillLp = new FrameLayout.LayoutParams(
-                0, Ui.dp(this, 3));
-        bar.addView(fill, fillLp);
-        bar.post(() -> {
-            int w = bar.getWidth();
-            fillLp.width = Math.max(Ui.dp(this, 6),
-                    (int) (w * (used / (float) Store.SLOT_COUNT)));
-            fill.setLayoutParams(fillLp);
-        });
-        LinearLayout.LayoutParams barLp = marginTop(5);
-        barLp.height = Ui.dp(this, 3);
-        card.addView(bar, barLp);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(this, Store.PLATFORM_NAMES[platform], 19, theme.text, true));
+        texts.addView(Ui.text(this, usedPlatform + " akun siap dipakai", 13,
+                theme.dark ? theme.primary : theme.primary, true));
+        texts.addView(Ui.text(this,
+                "Sesi tiap akun terpisah, pilih platform untuk berpindah. "
+                        + "Total terpakai " + usedTotal + "/" + Store.SLOT_COUNT + " slot.",
+                11, theme.textMuted, false));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tp.leftMargin = Ui.dp(this, 12);
+        row.addView(texts, tp);
+        LinearLayout.LayoutParams rowLp = marginTop(6);
+        card.addView(row, rowLp);
+
+        // Tab platform ringkas di dalam kartu.
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setBackground(Ui.rounded(theme.searchBg, 16, this));
+        tabs.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        for (int i = 0; i < Store.PLATFORM_NAMES.length; i++) {
+            final int pf = i;
+            Button b = new Button(this);
+            b.setText(Store.PLATFORM_GLYPHS[i] + "\n" + Store.PLATFORM_NAMES[i]);
+            b.setAllCaps(false);
+            b.setTextSize(10);
+            b.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            b.setMinHeight(0);
+            b.setMinimumHeight(0);
+            b.setStateListAnimator(null);
+            if (pf == platform) {
+                b.setBackground(Ui.roundedStroke(theme.sagePale, theme.primary, 1, 12, this));
+                b.setTextColor(theme.text);
+                b.setTypeface(Typeface.DEFAULT_BOLD);
+            } else {
+                b.setBackgroundColor(Color.TRANSPARENT);
+                b.setTextColor(theme.textMuted);
+            }
+            b.setOnClickListener(v -> {
+                platform = pf;
+                Store.setDashboardPlatform(this, pf);
+                showTab(0);
+            });
+            tabs.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
+        }
+        card.addView(tabs, marginTop(10));
         return card;
+    }
+
+    /** Ring progres kecil: slot terpakai platform / slot platform itu. */
+    private static class RingView extends View {
+        private final Store.Theme theme;
+        private final int used;
+        private final int total;
+        private final String glyph;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        RingView(android.content.Context ctx, Store.Theme theme,
+                 int used, int total, String glyph) {
+            super(ctx);
+            this.theme = theme;
+            this.used = used;
+            this.total = total;
+            this.glyph = glyph;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float stroke = Ui.dp(getContext(), 6);
+            RectF rect = new RectF(stroke, stroke, getWidth() - stroke, getHeight() - stroke);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(theme.cardStroke);
+            canvas.drawArc(rect, 0, 360, false, paint);
+            float frac = total <= 0 ? 0f : Math.min(1f, used / (float) total);
+            if (frac > 0) {
+                paint.setColor(theme.primary);
+                canvas.drawArc(rect, -90, 360 * frac, false, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setColor(theme.primary);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(Ui.dp(getContext(), 15));
+            canvas.drawText(glyph, getWidth() / 2f, getHeight() / 2f - Ui.dp(getContext(), 4), paint);
+            paint.setColor(theme.text);
+            paint.setTextSize(Ui.dp(getContext(), 12));
+            canvas.drawText(used + "/" + total, getWidth() / 2f,
+                    getHeight() / 2f + Ui.dp(getContext(), 13), paint);
+            paint.setColor(theme.textMuted);
+            paint.setTypeface(Typeface.DEFAULT);
+            paint.setTextSize(Ui.dp(getContext(), 8));
+            canvas.drawText("akun", getWidth() / 2f,
+                    getHeight() / 2f + Ui.dp(getContext(), 23), paint);
+        }
     }
 
     private View buildFilterChips() {
@@ -353,7 +583,84 @@ public class MainActivity extends Activity {
         return days + " hari lalu";
     }
 
-    /** Adapter daftar slot dengan view recycling; aman untuk 200 slot. */
+    /** Menu kartu akun (tombol ⋮). */
+    private void showSlotMenu(int slot) {
+        boolean fav = Store.isFavorite(this, slot);
+        List<String> items = new ArrayList<>();
+        items.add("Buka akun");
+        items.add("\u270E  Edit (nama, platform, token, foto)");
+        items.add(fav ? "\u2606  Hapus dari favorit" : "\u2605  Tandai favorit");
+        items.add("Ganti platform\u2026");
+        items.add("Pilih foto dari galeri");
+        if (Store.hasAvatar(this, slot)) items.add("Hapus foto profil");
+        Ui.dialogBuilder(this, theme)
+                .setTitle(Store.slotName(this, slot) + " \u2014 Slot " + slot
+                        + " \u2022 " + Store.PLATFORM_NAMES[Store.slotPlatform(this, slot)])
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    switch (which) {
+                        case 0: openSlot(slot); break;
+                        case 1: editSlot(slot); break;
+                        case 2:
+                            Store.setFavorite(this, slot, !fav);
+                            showTab(tab);
+                            break;
+                        case 3: showPlatformPicker(slot); break;
+                        case 4: startPhotoPicker(slot); break;
+                        case 5:
+                            Store.deleteAvatar(this, slot);
+                            showTab(tab);
+                            break;
+                    }
+                })
+                .show();
+    }
+
+    private void showPlatformPicker(int slot) {
+        int current = Store.slotPlatform(this, slot);
+        String[] items = new String[Store.PLATFORM_NAMES.length];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = Store.PLATFORM_GLYPHS[i] + "  " + Store.PLATFORM_NAMES[i]
+                    + (i == current ? "  \u2713" : "");
+        }
+        Ui.dialogBuilder(this, theme)
+                .setTitle("Platform slot " + slot)
+                .setItems(items, (d, which) -> {
+                    Store.setSlotPlatform(this, slot, which);
+                    platform = which;
+                    Store.setDashboardPlatform(this, which);
+                    showTab(0);
+                })
+                .show();
+    }
+
+    /** Muat foto profil slot sebagai bitmap lingkaran kecil (cache per adapter). */
+    private Bitmap loadAvatarBitmap(int slot, Bitmap[] cache) {
+        if (cache[slot] != null) return cache[slot];
+        java.io.File f = Store.avatarFile(this, slot);
+        if (!f.exists() || f.length() == 0) return null;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 4;
+            Bitmap raw = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            if (raw == null) return null;
+            int size = Math.min(raw.getWidth(), raw.getHeight());
+            Bitmap square = Bitmap.createBitmap(raw,
+                    (raw.getWidth() - size) / 2, (raw.getHeight() - size) / 2, size, size);
+            Bitmap scaled = Bitmap.createScaledBitmap(square, 112, 112, true);
+            Bitmap circle = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(circle);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            canvas.drawCircle(56, 56, 56, paint);
+            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            canvas.drawBitmap(scaled, 0, 0, paint);
+            cache[slot] = circle;
+            return circle;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Adapter grid 2 kolom kartu akun platform terpilih. */
     private class SlotAdapter extends BaseAdapter {
         private final String[] names = Store.allNames(MainActivity.this);
         private final int[] colors = Store.allColorIndexes(MainActivity.this);
@@ -361,17 +668,26 @@ public class MainActivity extends Activity {
         private final boolean[] favs = Store.allFavorites(MainActivity.this);
         private final String[] groups = Store.allGroups(MainActivity.this);
         private final int[] groupColors = Store.allGroupColorIndexes(MainActivity.this);
+        private final int[] platforms = Store.allPlatforms(MainActivity.this);
+        private final String[] tokens = Store.allTokens(MainActivity.this);
+        private final int[] tokenPcts = Store.allTokenPercents(MainActivity.this);
+        private final Bitmap[] avatarCache = new Bitmap[Store.SLOT_COUNT + 1];
         private final TextView countLabel;
+        private final View emptyBox;
+        private final int usedPlatform;
         private List<Integer> visible = new ArrayList<>();
 
-        SlotAdapter(TextView countLabel) {
+        SlotAdapter(TextView countLabel, View emptyBox, int usedPlatform) {
             this.countLabel = countLabel;
+            this.emptyBox = emptyBox;
+            this.usedPlatform = usedPlatform;
         }
 
         void applyFilter() {
             visible = new ArrayList<>();
             String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
             for (int i = 1; i <= Store.SLOT_COUNT; i++) {
+                if (platforms[i] != platform) continue;
                 if ("fav".equals(filter) && !favs[i]) continue;
                 if ("recent".equals(filter) && last[i] == 0) continue;
                 if ("unopened".equals(filter) && last[i] > 0) continue;
@@ -389,8 +705,8 @@ public class MainActivity extends Activity {
             if ("recent".equals(filter)) {
                 Collections.sort(visible, (a, b) -> Long.compare(last[b], last[a]));
             }
-            countLabel.setText(visible.size() + "/" + Store.SLOT_COUNT
-                    + " slot \u2022 \u270E edit nama");
+            countLabel.setText(usedPlatform + " terhubung \u2022 " + visible.size() + " tampil");
+            emptyBox.setVisibility(visible.isEmpty() ? View.VISIBLE : View.GONE);
             notifyDataSetChanged();
         }
 
@@ -404,97 +720,131 @@ public class MainActivity extends Activity {
         public View getView(int pos, View convertView, ViewGroup parent) {
             Holder h;
             if (convertView == null) {
-                LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20,
+                LinearLayout card = new LinearLayout(MainActivity.this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 18,
                         MainActivity.this));
-                row.setPadding(Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 8),
-                        Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 8));
-                row.setElevation(Ui.dp(MainActivity.this, 1));
+                card.setPadding(Ui.dp(MainActivity.this, 10), Ui.dp(MainActivity.this, 10),
+                        Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 10));
 
+                LinearLayout top = new LinearLayout(MainActivity.this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+
+                FrameLayout avatarWrap = new FrameLayout(MainActivity.this);
                 h = new Holder();
+                h.avatarPhoto = new ImageView(MainActivity.this);
+                h.avatarPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                avatarWrap.addView(h.avatarPhoto, new FrameLayout.LayoutParams(
+                        Ui.dp(MainActivity.this, 42), Ui.dp(MainActivity.this, 42)));
                 h.avatar = new TextView(MainActivity.this);
                 h.avatar.setGravity(Gravity.CENTER);
                 h.avatar.setTextColor(Color.WHITE);
                 h.avatar.setTypeface(Typeface.DEFAULT_BOLD);
                 h.avatar.setTextSize(15);
-                row.addView(h.avatar, new LinearLayout.LayoutParams(
-                        Ui.dp(MainActivity.this, 44), Ui.dp(MainActivity.this, 44)));
+                avatarWrap.addView(h.avatar, new FrameLayout.LayoutParams(
+                        Ui.dp(MainActivity.this, 42), Ui.dp(MainActivity.this, 42)));
+                top.addView(avatarWrap, new LinearLayout.LayoutParams(
+                        Ui.dp(MainActivity.this, 42), Ui.dp(MainActivity.this, 42)));
 
                 LinearLayout texts = new LinearLayout(MainActivity.this);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                LinearLayout nameRow = new LinearLayout(MainActivity.this);
-                nameRow.setOrientation(LinearLayout.HORIZONTAL);
-                nameRow.setGravity(Gravity.CENTER_VERTICAL);
-                h.name = Ui.text(MainActivity.this, "", 15,
-                        theme.dark ? theme.text : theme.primary, true);
-                nameRow.addView(h.name);
-                h.chip = Ui.text(MainActivity.this, "", 10, Color.WHITE, true);
-                h.chip.setPadding(Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 2),
-                        Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 2));
-                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                chipLp.leftMargin = Ui.dp(MainActivity.this, 8);
-                nameRow.addView(h.chip, chipLp);
-                texts.addView(nameRow);
-                h.status = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
-                LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                stLp.topMargin = Ui.dp(MainActivity.this, 2);
-                texts.addView(h.status, stLp);
-                h.slotLabel = Ui.text(MainActivity.this, "", 10, theme.textMuted, false);
-                h.slotLabel.setLetterSpacing(0.06f);
-                texts.addView(h.slotLabel, stLp);
+                h.name = Ui.text(MainActivity.this, "", 14, theme.text, true);
+                h.name.setSingleLine(true);
+                h.name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                texts.addView(h.name);
+                h.status = Ui.text(MainActivity.this, "", 10, theme.textMuted, false);
+                h.status.setMaxLines(2);
+                texts.addView(h.status);
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                tp.leftMargin = Ui.dp(MainActivity.this, 10);
-                row.addView(texts, tp);
+                tp.leftMargin = Ui.dp(MainActivity.this, 8);
+                top.addView(texts, tp);
 
-                LinearLayout actions = new LinearLayout(MainActivity.this);
-                actions.setOrientation(LinearLayout.VERTICAL);
-                actions.setGravity(Gravity.END);
-                // Baris aksi atas: bintang favorit + tombol edit yang terlihat,
-                // agar edit nama mudah ditemukan (tidak hanya tekan lama).
-                LinearLayout topActions = new LinearLayout(MainActivity.this);
-                topActions.setOrientation(LinearLayout.HORIZONTAL);
-                topActions.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+                h.menu = new TextView(MainActivity.this);
+                h.menu.setText("\u22EE");
+                h.menu.setTextSize(17);
+                h.menu.setGravity(Gravity.CENTER);
+                h.menu.setTextColor(theme.textMuted);
+                h.menu.setContentDescription("Menu akun");
+                top.addView(h.menu, new LinearLayout.LayoutParams(
+                        Ui.dp(MainActivity.this, 30), Ui.dp(MainActivity.this, 40)));
+                card.addView(top);
+
+                // Baris chip grup + bintang + label slot/platform.
+                LinearLayout meta = new LinearLayout(MainActivity.this);
+                meta.setOrientation(LinearLayout.HORIZONTAL);
+                meta.setGravity(Gravity.CENTER_VERTICAL);
+                h.chip = Ui.text(MainActivity.this, "", 9, Color.WHITE, true);
+                h.chip.setPadding(Ui.dp(MainActivity.this, 7), Ui.dp(MainActivity.this, 1),
+                        Ui.dp(MainActivity.this, 7), Ui.dp(MainActivity.this, 1));
+                h.chip.setSingleLine(true);
+                meta.addView(h.chip);
+                h.slotLabel = Ui.text(MainActivity.this, "", 9, theme.textMuted, false);
+                LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                slLp.leftMargin = Ui.dp(MainActivity.this, 6);
+                meta.addView(h.slotLabel, slLp);
                 h.star = new TextView(MainActivity.this);
-                h.star.setTextSize(18);
+                h.star.setTextSize(15);
                 h.star.setGravity(Gravity.CENTER);
                 h.star.setContentDescription("Tandai favorit");
-                topActions.addView(h.star, new LinearLayout.LayoutParams(
-                        Ui.dp(MainActivity.this, 40), Ui.dp(MainActivity.this, 40)));
-                h.edit = Ui.pillButton(MainActivity.this, "\u270E Edit",
-                        theme.sagePale,
-                        theme.dark ? theme.text : theme.primary);
-                h.edit.setTextSize(12);
-                h.edit.setContentDescription("Edit nama Muse");
-                h.edit.setPadding(Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 6),
-                        Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 6));
-                topActions.addView(h.edit, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(MainActivity.this, 40)));
-                actions.addView(topActions);
-                h.open = Ui.pillButton(MainActivity.this, "Buka",
-                        theme.primary, theme.onPrimary);
-                LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(MainActivity.this, 40));
-                openLp.topMargin = Ui.dp(MainActivity.this, 2);
-                actions.addView(h.open, openLp);
-                row.addView(actions);
+                meta.addView(h.star, new LinearLayout.LayoutParams(
+                        Ui.dp(MainActivity.this, 30), Ui.dp(MainActivity.this, 28)));
+                LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                metaLp.topMargin = Ui.dp(MainActivity.this, 4);
+                card.addView(meta, metaLp);
 
-                row.setTag(h);
-                convertView = row;
+                // Sisa token manual + progress bar.
+                h.token = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
+                LinearLayout.LayoutParams tokLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                tokLp.topMargin = Ui.dp(MainActivity.this, 2);
+                card.addView(h.token, tokLp);
+                FrameLayout bar = new FrameLayout(MainActivity.this);
+                bar.setBackground(Ui.rounded(theme.sagePale, 999, MainActivity.this));
+                h.tokenFill = new View(MainActivity.this);
+                h.tokenFill.setBackground(Ui.rounded(theme.primary, 999, MainActivity.this));
+                bar.addView(h.tokenFill, new FrameLayout.LayoutParams(0, Ui.dp(MainActivity.this, 5)));
+                h.tokenBar = bar;
+                LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(MainActivity.this, 5));
+                barLp.topMargin = Ui.dp(MainActivity.this, 4);
+                card.addView(bar, barLp);
+
+                card.setTag(h);
+                convertView = card;
             } else {
                 h = (Holder) convertView.getTag();
             }
 
             int slot = visible.get(pos);
-            h.avatar.setText(Ui.initialOf(names[slot], slot));
-            h.avatar.setBackground(Ui.circle(Store.AVATAR_COLORS[colors[slot]]));
+            Bitmap photo = loadAvatarBitmap(slot, avatarCache);
+            if (photo != null) {
+                h.avatarPhoto.setImageBitmap(photo);
+                h.avatarPhoto.setVisibility(View.VISIBLE);
+                h.avatar.setVisibility(View.GONE);
+            } else {
+                h.avatarPhoto.setVisibility(View.GONE);
+                h.avatar.setVisibility(View.VISIBLE);
+                h.avatar.setText(Ui.initialOf(names[slot], slot));
+                h.avatar.setBackground(Ui.circle(Store.AVATAR_COLORS[colors[slot]]));
+            }
             h.name.setText(names[slot]);
+            long now = System.currentTimeMillis();
+            if (last[slot] == 0) {
+                h.status.setText("\u25CB Belum dibuka");
+                h.status.setTextColor(theme.textMuted);
+            } else if (now - last[slot] < 30L * 60 * 1000) {
+                h.status.setText("\u25CF Aktif");
+                h.status.setTextColor(theme.dark ? theme.primary : theme.primary);
+            } else {
+                h.status.setText("\u25CF Terakhir aktif\n" + formatTime(last[slot]));
+                h.status.setTextColor(theme.textMuted);
+            }
             if (groups[slot] != null && !groups[slot].isEmpty()) {
                 h.chip.setVisibility(View.VISIBLE);
                 h.chip.setText(groups[slot]);
@@ -503,31 +853,241 @@ public class MainActivity extends Activity {
             } else {
                 h.chip.setVisibility(View.GONE);
             }
-            h.status.setText(last[slot] == 0
-                    ? "○  Belum dibuka"
-                    : "●  Terakhir dibuka " + relativeDay(last[slot]));
-            h.slotLabel.setText("MUSE  •  SLOT #"
-                    + String.format(Locale.ROOT, "%03d", slot));
-            h.star.setText(favs[slot] ? "★" : "☆");
+            h.slotLabel.setText(Store.PLATFORM_NAMES[platforms[slot]].toUpperCase(Locale.ROOT)
+                    + " \u2022 #" + String.format(Locale.ROOT, "%03d", slot));
+            h.star.setText(favs[slot] ? "\u2605" : "\u2606");
             h.star.setTextColor(favs[slot] ? theme.primary : theme.textMuted);
             h.star.setOnClickListener(v -> {
                 Store.setFavorite(MainActivity.this, slot, !favs[slot]);
                 showTab(0);
             });
-            h.open.setOnClickListener(v -> openSlot(slot));
-            View.OnClickListener editListener = v ->
-                    Ui.showEditSlotDialog(MainActivity.this, slot, () -> showTab(0));
-            h.edit.setOnClickListener(editListener);
-            // Ketuk nama/avatar juga membuka edit (intuitif), bukan membuka slot.
-            h.name.setOnClickListener(editListener);
-            h.avatar.setOnClickListener(editListener);
+            h.menu.setOnClickListener(v -> showSlotMenu(slot));
+
+            String token = tokens[slot];
+            int pct = tokenPcts[slot];
+            h.token.setText(token == null || token.isEmpty()
+                    ? "Sisa token \u2014"
+                    : "Sisa token " + token + (pct >= 0 ? " (" + pct + "%)" : ""));
+            final int fillPct = pct;
+            h.tokenBar.post(() -> {
+                int w = h.tokenBar.getWidth();
+                ViewGroup.LayoutParams lp = h.tokenFill.getLayoutParams();
+                lp.width = fillPct < 0 ? 0 : Math.max(Ui.dp(MainActivity.this, 6),
+                        (int) (w * fillPct / 100f));
+                h.tokenFill.setLayoutParams(lp);
+            });
             return convertView;
         }
 
         private class Holder {
-            TextView avatar, name, status, slotLabel, chip, star;
-            Button open, edit;
+            TextView avatar, name, status, slotLabel, chip, star, menu, token;
+            ImageView avatarPhoto;
+            FrameLayout tokenBar;
+            View tokenFill;
         }
+    }
+
+    // ---------------- Halaman VPN ----------------
+
+    private boolean isVpnActive() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network[] networks = cm.getAllNetworks();
+            for (Network n : networks) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private boolean isPackageInstalled(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private View buildVpnPage() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 20));
+        scroll.addView(page);
+
+        page.addView(sectionTitle("VPN"));
+        boolean vpn = isVpnActive();
+        boolean urbanInstalled = isPackageInstalled(URBAN_VPN_PACKAGE);
+        boolean urbanPremiumInstalled = isPackageInstalled(URBAN_VPN_PREMIUM_PACKAGE);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20, this));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
+        card.addView(Ui.text(this, vpn ? "\u25CF  VPN aktif" : "\u25CB  VPN tidak aktif",
+                18, vpn ? theme.primary : theme.text, true));
+        card.addView(Ui.text(this, vpn
+                ? "Perangkat ini sedang memakai VPN. Semua slot Bukit Manager "
+                        + "ikut memakai IP VPN tersebut."
+                : "Belum ada VPN yang aktif di perangkat ini. Aktifkan Urban VPN "
+                        + "dulu sebelum membuka slot bila ingin IP berbeda.",
+                13, theme.textMuted, false), marginTop(6));
+        Button refresh = Ui.pillButton(this, "Periksa lagi", theme.sagePale,
+                theme.dark ? theme.text : theme.primary);
+        refresh.setOnClickListener(v -> showTab(2));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = Ui.dp(this, 12);
+        card.addView(refresh, rp);
+        page.addView(card);
+
+        page.addView(sectionTitle("Urban VPN"));
+        page.addView(bodyText(
+                "Bukit Manager tidak menyediakan server VPN sendiri dan tidak bisa "
+                        + "menanam layanan Urban VPN di dalam aplikasi. VPN dijalankan "
+                        + "oleh aplikasi resmi Urban VPN dan berlaku untuk seluruh "
+                        + "perangkat, termasuk semua slot di sini.\n\n"
+                        + "Cara pakai: buka Urban VPN, pilih negara, ketuk Connect, "
+                        + "lalu kembali ke Bukit Manager dan buka slotmu. Status di "
+                        + "atas akan berubah jadi \u201CVPN aktif\u201D."));
+        Button urbanBtn = Ui.pillButton(this,
+                urbanInstalled || urbanPremiumInstalled
+                        ? "Buka Urban VPN" : "Unduh Urban VPN di Play Store",
+                theme.primary, theme.onPrimary);
+        urbanBtn.setOnClickListener(v -> openUrbanVpn(urbanInstalled, urbanPremiumInstalled));
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
+        up.topMargin = Ui.dp(this, 14);
+        page.addView(urbanBtn, up);
+        page.addView(bodyText(
+                "Catatan: satu VPN aktif berarti semua slot berbagi IP yang sama. "
+                        + "Untuk IP berbeda per akun, ganti negara/server di Urban VPN "
+                        + "sebelum membuka slot berikutnya. Bukit Manager tidak pernah "
+                        + "meminta kata sandi atau kredensial VPN-mu."));
+        return scroll;
+    }
+
+    private void openUrbanVpn(boolean urbanInstalled, boolean urbanPremiumInstalled) {
+        String pkg = urbanInstalled ? URBAN_VPN_PACKAGE
+                : urbanPremiumInstalled ? URBAN_VPN_PREMIUM_PACKAGE : null;
+        if (pkg != null) {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                try {
+                    startActivity(launch);
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        // Belum terpasang: Play Store (market:// dengan fallback https).
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("market://details?id=" + URBAN_VPN_PACKAGE)));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                        "https://play.google.com/store/apps/details?id="
+                                + URBAN_VPN_PACKAGE)));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "Tidak bisa membuka Play Store",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    // ---------------- Halaman Sesi ----------------
+
+    private View buildSessionsPage() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), 0);
+
+        long[] last = Store.allLastOpened(this);
+        String[] names = Store.allNames(this);
+        int[] platforms = Store.allPlatforms(this);
+        List<Integer> sessions = new ArrayList<>();
+        for (int i = 1; i <= Store.SLOT_COUNT; i++) if (last[i] > 0) sessions.add(i);
+        Collections.sort(sessions, (a, b) -> Long.compare(last[b], last[a]));
+
+        page.addView(sectionTitle("Sesi Akun"));
+        page.addView(bodyText(
+                sessions.size() + " slot pernah dibuka. Sesi login tiap slot tersimpan "
+                        + "terpisah di perangkat ini, jadi membuka slot lagi langsung "
+                        + "masuk ke akunnya tanpa login ulang (selama sesi belum kedaluwarsa "
+                        + "atau dihapus dari menu slot)."));
+        if (sessions.isEmpty()) {
+            page.addView(bodyText("Belum ada sesi. Buka akun dari halaman Akun untuk mulai."));
+            return page;
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 16));
+        Bitmap[] cache = new Bitmap[Store.SLOT_COUNT + 1];
+        for (int slot : sessions) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 18, this));
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+
+            FrameLayout avatarWrap = new FrameLayout(this);
+            Bitmap photo = loadAvatarBitmap(slot, cache);
+            if (photo != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(photo);
+                avatarWrap.addView(iv, new FrameLayout.LayoutParams(
+                        Ui.dp(this, 42), Ui.dp(this, 42)));
+            } else {
+                TextView av = new TextView(this);
+                av.setGravity(Gravity.CENTER);
+                av.setTextColor(Color.WHITE);
+                av.setTypeface(Typeface.DEFAULT_BOLD);
+                av.setText(Ui.initialOf(names[slot], slot));
+                av.setBackground(Ui.circle(Store.AVATAR_COLORS[
+                        Store.avatarColorIndex(this, slot)]));
+                avatarWrap.addView(av, new FrameLayout.LayoutParams(
+                        Ui.dp(this, 42), Ui.dp(this, 42)));
+            }
+            row.addView(avatarWrap, new LinearLayout.LayoutParams(
+                    Ui.dp(this, 42), Ui.dp(this, 42)));
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.addView(Ui.text(this, names[slot], 15, theme.text, true));
+            texts.addView(Ui.text(this,
+                    Store.PLATFORM_NAMES[platforms[slot]] + " \u2022 Slot " + slot
+                            + " \u2022 Terakhir aktif " + formatTime(last[slot]),
+                    11, theme.textMuted, false));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tp.leftMargin = Ui.dp(this, 10);
+            row.addView(texts, tp);
+
+            Button open = Ui.pillButton(this, "Buka", theme.primary, theme.onPrimary);
+            open.setOnClickListener(v -> openSlot(slot));
+            row.addView(open, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40)));
+            row.setOnClickListener(v -> openSlot(slot));
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = Ui.dp(this, 8);
+            list.addView(row, rowLp);
+        }
+        scroll.addView(list);
+        page.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return page;
     }
 
     // ---------------- Halaman Monitor ----------------
@@ -658,7 +1218,8 @@ public class MainActivity extends Activity {
             int slot = pos + 1;
             h.avatar.setText(Ui.initialOf(names[slot], slot));
             h.avatar.setBackground(Ui.circle(Store.AVATAR_COLORS[colors[slot]]));
-            String title = names[slot] + (favs[slot] ? "  ★" : "");
+            String title = names[slot] + (favs[slot] ? "  ★" : "")
+                    + "  •  " + Store.PLATFORM_NAMES[Store.slotPlatform(MainActivity.this, slot)];
             if (!groups[slot].isEmpty()) title += "  •  " + groups[slot];
             h.name.setText(title);
             String openedText = last[slot] == 0 ? "Belum dibuka"
@@ -718,7 +1279,7 @@ public class MainActivity extends Activity {
             card.setOnClickListener(v -> {
                 Store.setTheme(this, idx);
                 buildUi();
-                showTab(2);
+                showTab(4);
             });
             LinearLayout.LayoutParams cp = marginTop(0);
             cp.bottomMargin = Ui.dp(this, 10);
@@ -727,9 +1288,11 @@ public class MainActivity extends Activity {
 
         page.addView(sectionTitle("Backup Pengaturan"));
         page.addView(bodyText(
-                "Ekspor nama slot, warna avatar, favorit, grup, template broadcast, "
-                        + "dan tema ke file JSON. Sesi login TIDAK ikut terbackup — "
-                        + "sesi tetap tersimpan aman di data tiap slot di HP ini."));
+                "Ekspor nama slot, warna avatar, favorit, grup, platform, sisa token "
+                        + "manual, template broadcast, dan tema ke file JSON. Sesi login "
+                        + "dan file foto profil TIDAK ikut terbackup — sesi tetap "
+                        + "tersimpan aman di data tiap slot di HP ini, dan foto bisa "
+                        + "diambil lagi otomatis saat slot dibuka."));
         LinearLayout backupRow = new LinearLayout(this);
         backupRow.setOrientation(LinearLayout.HORIZONTAL);
         Button exportBtn = Ui.pillButton(this, "Ekspor Backup",
@@ -757,14 +1320,38 @@ public class MainActivity extends Activity {
         up.topMargin = Ui.dp(this, 12);
         page.addView(updateBtn, up);
 
+        page.addView(sectionTitle("Platform, Foto & Sisa Token"));
+        page.addView(bodyText(
+                "Tiap slot punya platform: Muse, Claude, Gemini, atau ChatGPT. Tab "
+                        + "platform di kartu ringkasan menyaring akun platform itu; platform "
+                        + "slot diganti lewat menu \u22EE \u2192 Edit, atau tombol buat slot "
+                        + "pada tab platform yang masih kosong.\n\n"
+                        + "Foto profil diambil otomatis dari akun yang login saat slot "
+                        + "dibuka, bila halaman platform menampilkannya. Bila tidak "
+                        + "ditemukan, kartu menampilkan inisial/nomor, dan kamu bisa "
+                        + "memilih foto sendiri dari galeri lewat menu \u22EE \u2192 Edit. "
+                        + "Foto pilihanmu tidak ditimpa foto otomatis.\n\n"
+                        + "Sisa token diisi manual di dialog Edit (mis. 31B + persen), "
+                        + "karena Muse dan platform lain tidak menampilkan sisa token "
+                        + "yang bisa dibaca otomatis dari web. Aplikasi tidak mengarang "
+                        + "angka token."));
+
+        page.addView(sectionTitle("VPN Urban"));
+        page.addView(bodyText(
+                "Halaman VPN menunjukkan apakah VPN perangkat sedang aktif dan "
+                        + "menyediakan tombol membuka aplikasi resmi Urban VPN (atau "
+                        + "mengunduhnya di Play Store). VPN berlaku untuk seluruh "
+                        + "perangkat termasuk semua slot; Bukit Manager tidak menyediakan "
+                        + "server VPN sendiri."));
+
         page.addView(sectionTitle("Slot, Favorit & Grup"));
         page.addView(bodyText(
-                "Ada " + Store.SLOT_COUNT + " slot, masing-masing dengan sesi login Muse "
-                        + "sendiri. Ketuk bintang di kartu untuk menandai favorit. "
-                        + "Ketuk tombol \u270E Edit (atau nama/avatar slot) untuk "
-                        + "mengganti nama Muse, warna avatar, favorit, "
-                        + "dan grup/label (mis. Kerja, Pribadi, Klien A). Filter di halaman "
-                        + "Akun bisa menyaring Semua, Favorit, Terakhir dibuka, Belum dibuka, "
+                "Ada " + Store.SLOT_COUNT + " slot, masing-masing dengan sesi login "
+                        + "sendiri. Ketuk kartu untuk membuka akun, bintang untuk favorit, "
+                        + "dan menu \u22EE untuk Edit (nama, platform, sisa token, foto, "
+                        + "grup/label mis. Kerja, Pribadi, Klien A), ganti platform, atau "
+                        + "pilih foto. Tekan lama kartu juga membuka Edit. Filter di halaman "
+                        + "Akun menyaring Semua, Favorit, Terakhir dibuka, Belum dibuka, "
                         + "atau grup tertentu. Di dalam slot, ketuk tombol kecil \u22EF di tepi "
                         + "kanan untuk menu Dashboard/Broadcast/Muat Ulang (bisa digeser "
                         + "vertikal), dan menu \u22EE di atas untuk menghapus data "
@@ -772,15 +1359,15 @@ public class MainActivity extends Activity {
 
         page.addView(sectionTitle("Cara Pakai"));
         page.addView(bodyText(
-                "1. Buka slot, login akun Muse di halaman yang muncul. Sesi tersimpan "
-                        + "di slot itu.\n"
+                "1. Pilih tab platform (Muse/Claude/Gemini/ChatGPT), buka slot, "
+                        + "login akun di halaman yang muncul. Sesi tersimpan di slot itu.\n"
                         + "2. Ulangi untuk akun lain di slot berbeda.\n"
-                        + "3. Broadcast mengirim satu pesan ke semua slot, favorit saja, "
-                        + "atau grup tertentu. Simpan pesan yang sering dipakai sebagai "
-                        + "template. Slot target yang sedang terbuka menerimanya sekarang, "
-                        + "slot target lain saat dibuka.\n"
-                        + "4. Halaman Monitor menunjukkan status tiap slot dan broadcast "
-                        + "terakhir.\n\n"
+                        + "3. Broadcast mengirim satu pesan ke semua slot, favorit, "
+                        + "platform, atau grup tertentu. Simpan pesan yang sering dipakai "
+                        + "sebagai template. Slot target yang sedang terbuka menerimanya "
+                        + "sekarang, slot target lain saat dibuka.\n"
+                        + "4. Monitor menunjukkan status slot & broadcast, Sesi daftar "
+                        + "akun terakhir aktif, VPN status + Urban VPN.\n\n"
                         + "Catatan: 200 slot tersedia dan sesinya tersimpan terpisah, tetapi "
                         + "jumlah slot aktif bersamaan dibatasi RAM HP. Android dapat menutup "
                         + "proses slot di latar; membuka slot lagi memulihkan sesinya karena "
@@ -788,7 +1375,8 @@ public class MainActivity extends Activity {
 
         page.addView(sectionTitle("Tentang"));
         page.addView(bodyText("Bukit Manager versi " + UpdateCheck.CURRENT_VERSION + "\n"
-                + Store.SLOT_COUNT + " slot akun Muse • Favorit & Grup • Broadcast • Monitor\n"
+                + Store.SLOT_COUNT + " slot multi-platform (Muse/Claude/Gemini/ChatGPT) "
+                        + "• Grid akun • Foto profil • Sisa token manual • VPN Urban\n"
                 + "Untuk update, instal APK baru menimpa versi lama (jangan uninstall) "
                 + "agar sesi akun tetap tersimpan."));
 
@@ -846,7 +1434,34 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if (requestCode == REQ_EXPORT) {
+        if (requestCode == REQ_PHOTO && pendingPhotoSlot >= 1) {
+            final int slot = pendingPhotoSlot;
+            pendingPhotoSlot = 0;
+            new Thread(() -> {
+                boolean ok = false;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in != null) {
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int r;
+                        while ((r = in.read(buf)) > 0) {
+                            bos.write(buf, 0, r);
+                            if (bos.size() > 5_000_000) break;
+                        }
+                        ok = Store.saveAvatarManual(this, slot, bos.toByteArray());
+                    }
+                } catch (Exception ignored) {
+                }
+                final boolean success = ok;
+                runOnUiThread(() -> {
+                    Toast.makeText(this, success
+                                    ? "Foto profil slot " + slot + " tersimpan"
+                                    : "Gagal menyimpan foto (maks 5 MB)",
+                            Toast.LENGTH_LONG).show();
+                    showTab(tab);
+                });
+            }).start();
+        } else if (requestCode == REQ_EXPORT) {
             new Thread(() -> {
                 boolean ok = false;
                 try (OutputStream out = getContentResolver().openOutputStream(uri)) {
@@ -893,14 +1508,14 @@ public class MainActivity extends Activity {
         Ui.dialogBuilder(this, theme)
                 .setTitle("Impor backup?")
                 .setMessage("Pengaturan saat ini (nama slot, warna, favorit, grup, "
-                        + "template, tema) akan ditimpa isi backup. "
-                        + "Sesi login tidak terpengaruh.")
+                        + "platform, sisa token, template, tema) akan ditimpa isi backup. "
+                        + "Sesi login dan foto profil tidak terpengaruh.")
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Impor", (d, w) -> {
                     try {
                         Store.importSettingsJson(this, json);
                         buildUi();
-                        showTab(2);
+                        showTab(4);
                         Toast.makeText(this, "Backup berhasil diimpor",
                                 Toast.LENGTH_LONG).show();
                     } catch (Exception e) {
