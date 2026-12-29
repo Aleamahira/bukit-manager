@@ -21,7 +21,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class UpdateCheck {
 
-    public static final String CURRENT_VERSION = "1.2.0";
+    public static final String CURRENT_VERSION = "1.2.2";
     private static final String LATEST_URL =
             "https://api.github.com/repos/Aleamahira/bukit-manager/releases/latest";
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
@@ -101,7 +101,7 @@ public final class UpdateCheck {
                 String latest = fTag.startsWith("v") ? fTag.substring(1) : fTag;
                 if (isNewer(latest, CURRENT_VERSION)) {
                     Store.Theme th = Store.theme(activity);
-                    Ui.dialogBuilder(activity, th)
+                    android.app.AlertDialog updateDialog = Ui.dialogBuilder(activity, th)
                             .setTitle("Versi baru tersedia")
                             .setMessage("Bukit Manager " + latest + " sudah terbit "
                                     + "(kamu memakai " + CURRENT_VERSION + ").\n\n"
@@ -117,7 +117,9 @@ public final class UpdateCheck {
                                     }
                                 }
                             })
-                            .show();
+                            .create();
+                    updateDialog.show();
+                    Ui.styleDialog(updateDialog, th);
                 } else if (manual) {
                     Toast.makeText(activity,
                             "Sudah versi terbaru (" + CURRENT_VERSION + ")",

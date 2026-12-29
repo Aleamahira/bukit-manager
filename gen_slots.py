@@ -44,13 +44,18 @@ slot_activities = "\n".join(
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.bukit.manager"
-    android:versionCode="6"
-    android:versionName="1.2.0">
+    android:versionCode="8"
+    android:versionName="1.2.2">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Kamera dipakai lewat delegasi intent (ACTION_IMAGE_CAPTURE);
+         aplikasi sendiri tidak meminta izin CAMERA. -->
+    <uses-feature android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:name=".BukitApp"
@@ -76,6 +81,13 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
         </activity>
 
 {slot_activities}
+
+        <!-- Penyedia file hasil kamera untuk tombol + di percakapan slot. -->
+        <provider
+            android:name=".FileProvider"
+            android:authorities="com.bukit.manager.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
 '''

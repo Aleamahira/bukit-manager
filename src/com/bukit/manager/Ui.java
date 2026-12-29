@@ -8,6 +8,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -94,6 +96,159 @@ public final class Ui {
         return new AlertDialog.Builder(ctx, th.dark
                 ? android.R.style.Theme_Material_Dialog_Alert
                 : android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+
+    /** Warna destruktif (hapus/reset) yang terbaca di tema terang & gelap. */
+    public static int dangerColor(Store.Theme th) {
+        return th.dark ? 0xFFFF8A80 : 0xFFB3261E;
+    }
+
+    /** Samakan latar dialog bawaan dengan tema aktif (kartu membulat). */
+    public static void styleDialog(AlertDialog dialog, Store.Theme th) {
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    roundedStroke(th.card, th.cardStroke, 1, 24, dialog.getContext()));
+        }
+    }
+
+    public interface MenuListener {
+        void onItem(int which);
+    }
+
+    /**
+     * Dialog menu mengikuti tema aktif (bukan putih polos bawaan): kartu
+     * membulat warna tema, judul, pesan opsional, baris item yang bisa
+     * diketuk; item destruktif berwarna merah.
+     */
+    public static void showThemedMenu(Context ctx, String title, String message,
+                                      List<String> items, boolean[] destructive,
+                                      MenuListener listener) {
+        showThemedMenu(ctx, title, message, items, destructive, listener, null);
+    }
+
+    public static void showThemedMenu(Context ctx, String title, String message,
+                                      List<String> items, boolean[] destructive,
+                                      MenuListener listener, Runnable onCancel) {
+        Store.Theme th = Store.theme(ctx);
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundedStroke(th.card, th.cardStroke, 1, 24, ctx));
+        box.setPadding(dp(ctx, 8), dp(ctx, 18), dp(ctx, 8), dp(ctx, 10));
+
+        TextView titleView = text(ctx, title, 17, th.text, true);
+        titleView.setPadding(dp(ctx, 14), 0, dp(ctx, 14), 0);
+        box.addView(titleView);
+        if (message != null && !message.isEmpty()) {
+            TextView msg = text(ctx, message, 13, th.textMuted, false);
+            msg.setLineSpacing(0, 1.3f);
+            msg.setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), 0);
+            box.addView(msg);
+        }
+
+        ScrollView scroll = new ScrollView(ctx);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(ctx, 10), 0, 0);
+        scroll.addView(list);
+        box.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dialog = dialogBuilder(ctx, th).setView(box).create();
+        if (onCancel != null) dialog.setOnCancelListener(d -> onCancel.run());
+        for (int i = 0; i < items.size(); i++) {
+            final int idx = i;
+            boolean danger = destructive != null && i < destructive.length && destructive[i];
+            TextView row = text(ctx, items.get(i), 15,
+                    danger ? dangerColor(th) : th.text, danger);
+            row.setPadding(dp(ctx, 14), dp(ctx, 13), dp(ctx, 14), dp(ctx, 13));
+            row.setBackground(rounded(th.sagePale, 14, ctx));
+            row.setClickable(true);
+            row.setFocusable(true);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.bottomMargin = dp(ctx, 6);
+            row.setLayoutParams(rp);
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (listener != null) listener.onItem(idx);
+            });
+            list.addView(row);
+        }
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        }
+    }
+
+    /** Dialog konfirmasi mengikuti tema aktif; tombol positif bisa merah. */
+    public static void showThemedConfirm(Context ctx, String title, String message,
+                                         String positiveLabel, boolean destructive,
+                                         Runnable onPositive) {
+        Store.Theme th = Store.theme(ctx);
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundedStroke(th.card, th.cardStroke, 1, 24, ctx));
+        box.setPadding(dp(ctx, 22), dp(ctx, 20), dp(ctx, 22), dp(ctx, 18));
+        box.addView(text(ctx, title, 17, th.text, true));
+        TextView msg = text(ctx, message, 14, th.textMuted, false);
+        msg.setLineSpacing(0, 1.35f);
+        box.addView(msg, topMargin(ctx, 10));
+
+        AlertDialog dialog = dialogBuilder(ctx, th).setView(box).create();
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        Button cancel = pillButton(ctx, "Batal", th.sagePale,
+                th.dark ? th.text : th.primary);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        row.addView(cancel);
+        Button positive = pillButton(ctx, positiveLabel,
+                destructive ? dangerColor(th) : th.primary,
+                destructive ? Color.WHITE : th.onPrimary);
+        positive.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (onPositive != null) onPositive.run();
+        });
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pp.leftMargin = dp(ctx, 10);
+        row.addView(positive, pp);
+        box.addView(row, topMargin(ctx, 18));
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        }
+    }
+
+    /**
+     * Konfirmasi + jalankan hapus/reset profil slot (semua platform).
+     * Metadata dihapus sekarang; sesi login dibersihkan proses slot itu
+     * sendiri (sekarang bila sedang berjalan, atau saat slot dibuka lagi).
+     */
+    public static void confirmResetSlot(Context ctx, int slot, Runnable afterReset) {
+        String platformName = Store.PLATFORM_NAMES[Store.slotPlatform(ctx, slot)];
+        showThemedConfirm(ctx,
+                "Hapus profil slot " + slot + "?",
+                "Profil \u201C" + Store.slotName(ctx, slot) + "\u201D (" + platformName
+                        + ") di slot ini akan dihapus: nama, foto, grup, favorit, "
+                        + "sisa token, dan sesi login (logout). Platform kembali ke "
+                        + "Muse dan slot jadi kosong seperti baru.\n\n"
+                        + "Akunmu di " + platformName + " sendiri tidak terhapus, hanya "
+                        + "sesi di HP ini. Slot lain tidak terpengaruh. Bila slot ini "
+                        + "sedang terbuka, sesinya dibersihkan sekarang; bila tidak, "
+                        + "sesi dibersihkan saat slot dibuka sekali lagi.",
+                "Hapus profil", true,
+                () -> {
+                    Store.resetSlotProfile(ctx, slot);
+                    Store.sendResetBroadcast(ctx, slot);
+                    Toast.makeText(ctx,
+                            "Profil slot " + slot + " dihapus (reset)",
+                            Toast.LENGTH_SHORT).show();
+                    if (afterReset != null) afterReset.run();
+                });
     }
 
     public static EditText input(Context ctx, Store.Theme th, String hint) {
@@ -218,7 +373,7 @@ public final class Ui {
         ScrollView scroll = new ScrollView(ctx);
         scroll.addView(box);
 
-        dialogBuilder(ctx, th)
+        AlertDialog broadcastDialog = dialogBuilder(ctx, th)
                 .setTitle("Broadcast")
                 .setView(scroll)
                 .setNegativeButton("Batal", null)
@@ -242,7 +397,9 @@ public final class Ui {
                             Toast.LENGTH_LONG).show();
                     if (afterSend != null) afterSend.run();
                 })
-                .show();
+                .create();
+        broadcastDialog.show();
+        styleDialog(broadcastDialog, th);
     }
 
     private static void addTargetOption(Context ctx, Store.Theme th, RadioGroup group,
@@ -268,33 +425,32 @@ public final class Ui {
                     Toast.LENGTH_SHORT).show();
             return;
         }
-        String[] names = new String[templates.size() + 1];
-        for (int i = 0; i < templates.size(); i++) names[i] = templates.get(i).name;
-        names[templates.size()] = "Hapus template…";
-        dialogBuilder(ctx, th)
-                .setTitle("Pilih template")
-                .setItems(names, (d, which) -> {
-                    if (which < templates.size()) {
-                        input.setText(templates.get(which).message);
-                        input.setSelection(input.getText().length());
-                    } else {
-                        showDeleteTemplateDialog(ctx, th);
-                    }
-                })
-                .show();
+        List<String> names = new ArrayList<>();
+        for (Store.Template t : templates) names.add(t.name);
+        names.add("Hapus template\u2026");
+        boolean[] danger = new boolean[names.size()];
+        danger[names.size() - 1] = true;
+        showThemedMenu(ctx, "Pilih template", null, names, danger, which -> {
+            if (which < templates.size()) {
+                input.setText(templates.get(which).message);
+                input.setSelection(input.getText().length());
+            } else {
+                showDeleteTemplateDialog(ctx, th);
+            }
+        });
     }
 
     private static void showDeleteTemplateDialog(Context ctx, Store.Theme th) {
         List<Store.Template> templates = Store.templates(ctx);
-        String[] names = new String[templates.size()];
-        for (int i = 0; i < templates.size(); i++) names[i] = templates.get(i).name;
-        dialogBuilder(ctx, th)
-                .setTitle("Hapus template")
-                .setItems(names, (d, which) -> {
+        List<String> names = new ArrayList<>();
+        for (Store.Template t : templates) names.add(t.name);
+        boolean[] danger = new boolean[names.size()];
+        java.util.Arrays.fill(danger, true);
+        showThemedMenu(ctx, "Hapus template", "Ketuk template yang mau dihapus:",
+                names, danger, which -> {
                     Store.removeTemplate(ctx, which);
                     Toast.makeText(ctx, "Template dihapus", Toast.LENGTH_SHORT).show();
-                })
-                .show();
+                });
     }
 
     private static void showSaveTemplateDialog(Context ctx, Store.Theme th, String message) {
@@ -429,9 +585,12 @@ public final class Ui {
         tokenRow.addView(pctInput, pctLp);
         box.addView(tokenRow, topMargin(ctx, 6));
         String usage = Store.usageInfo(ctx, slot);
-        String tokenHelp = "Muse dan platform lain tidak menampilkan sisa token yang bisa "
-                + "dibaca otomatis dari web, jadi isi sendiri dari halaman akunmu; "
-                + "persen mengisi progress bar di kartu. Kosongkan bila tidak tahu.";
+        String tokenHelp = "Persen sisa ini tampil sebagai chip token di atas "
+                + "percakapan slot dan progress bar di kartu dashboard. Bila "
+                + "halaman platform menampilkan persen pemakaian, chip memakai "
+                + "angka halaman itu; bila tidak ada, chip menampilkan perkiraan "
+                + "token percakapan yang terlihat (bukan sisa kuota). Isi manual "
+                + "di sini selalu didahulukan. Kosongkan bila tidak tahu.";
         if (!usage.isEmpty()) {
             tokenHelp += "\nTerakhir terlihat di halaman slot: " + usage;
         }
@@ -473,6 +632,28 @@ public final class Ui {
         }
         if (photoRow.getChildCount() > 0) box.addView(photoRow, topMargin(ctx, 8));
 
+        // Hapus / reset profil slot ini (semua platform).
+        TextView resetLabel = text(ctx, "Hapus profil", 13, dangerColor(th), true);
+        box.addView(resetLabel, topMargin(ctx, 20));
+        box.addView(text(ctx,
+                "Menghapus nama, foto, grup, favorit, sisa token, dan sesi login "
+                        + "slot ini (logout); platform kembali ke Muse dan slot jadi "
+                        + "kosong seperti baru. Akun di platformnya tidak terhapus.",
+                11, th.textMuted, false), topMargin(ctx, 4));
+        Button resetBtn = pillButton(ctx, "Hapus profil (reset slot)",
+                Color.TRANSPARENT, dangerColor(th));
+        resetBtn.setTextSize(13);
+        resetBtn.setBackground(roundedStroke(Color.TRANSPARENT, dangerColor(th), 1, 999, ctx));
+        final AlertDialog[] dialogHolder = new AlertDialog[1];
+        resetBtn.setOnClickListener(v -> confirmResetSlot(ctx, slot, () -> {
+            if (dialogHolder[0] != null) dialogHolder[0].dismiss();
+            if (afterSave != null) afterSave.run();
+        }));
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        resetLp.topMargin = dp(ctx, 10);
+        box.addView(resetBtn, resetLp);
+
         ScrollView scroll = new ScrollView(ctx);
         scroll.addView(box);
 
@@ -504,7 +685,9 @@ public final class Ui {
             dialog.getWindow().setSoftInputMode(
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         }
+        dialogHolder[0] = dialog;
         dialog.show();
+        styleDialog(dialog, th);
         // Kolom nama langsung fokus, teks terpilih, keyboard muncul.
         nameInput.requestFocus();
         nameInput.selectAll();

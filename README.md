@@ -12,6 +12,77 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.2.2
+
+- **Chip token persen di dalam slot/percakapan** — top bar slot (semua
+  platform Muse, Claude, Gemini, ChatGPT) kini menampilkan chip kecil
+  token dengan mini progress bar, tanpa menutupi kotak chat. Sumber
+  angkanya berurutan dan selalu berlabel jujur: **1)** persen sisa yang
+  kamu isi manual di dialog Edit (mis. "Sisa token 72% • 31B", selalu
+  didahulukan); **2)** persen pemakaian yang benar-benar tampil di
+  halaman platform, dibaca berkala dan berlabel "(halaman)" — mis.
+  "Token terpakai 28% (halaman)" atau "Sisa token 72% (halaman)";
+  **3)** bila tidak ada data persen, perkiraan token dari teks percakapan
+  yang terlihat di halaman (~4 karakter per token), berlabel jelas
+  "≈12rb token chat (perkiraan)" — ini perkiraan konteks terlihat,
+  **bukan** sisa kuota. Ketuk chip untuk membuka Edit dan mengisi sisa
+  token + persen cepat dari dalam percakapan. Kartu dashboard menampilkan
+  data yang sama (manual didahulukan, lalu persen halaman).
+- **Ninja VPN pilihan utama** — halaman **VPN** kini menaruh **Ninja
+  VPN** di atas: gratis tanpa daftar akun, tombol besar **Aktifkan Ninja
+  VPN** bila aplikasinya terpasang (membuka Ninja agar kamu menekan
+  Connect), atau **Pasang Ninja VPN (sekali saja)** ke Play Store bila
+  belum. Pasang sekali, sesudah itu cukup buka dari Bukit Manager dan
+  tekan Connect; kembali ke Bukit Manager, status VPN di atas terbaca
+  aktif dan semua slot ikut memakai IP VPN. Batasnya jujur: Ninja adalah
+  aplikasi terpisah (`app.ninjavpn.android`), jadi tidak bisa diaktifkan
+  dari dalam Bukit Manager tanpa memasangnya sekali; ekstensi Chrome
+  Ninja VPN adalah produk berbeda dan tidak bisa jalan di WebView
+  Android. Urban VPN (extension + peringatan keamanan + tombol aplikasi)
+  tetap ada sebagai pilihan kedua yang diringkas.
+
+## Baru di 1.2.1
+
+- **Hapus / reset profil per slot** (semua platform Muse, Claude,
+  Gemini, ChatGPT) — menu **⋮** pada kartu akun, dialog **Edit**, dan menu
+  ⋮ di dalam slot kini punya **Hapus profil (reset slot)** berwarna merah
+  dengan konfirmasi. Reset menghapus nama, foto, grup, favorit, sisa
+  token, dan sesi login (logout); platform kembali ke Muse dan slot
+  tampil kosong seperti baru ("Akun N", Belum dibuka). **Hapus foto
+  profil** juga tampil di menu bila slot punya foto. Akun di platformnya
+  sendiri tidak terhapus, hanya sesi di HP ini, dan slot lain tidak
+  terpengaruh. Cara kerja sesi: metadata dihapus dari dashboard dan
+  penanda reset ditulis; bila proses slot sedang berjalan ia diperintah
+  membersihkan cookie/localStorage/cache-nya saat itu juga lalu menutup
+  diri, bila tidak berjalan sesi dibersihkan saat slot dibuka sekali lagi
+  **sebelum** halaman dimuat.
+- **Tombol + di percakapan: kamera + galeri** — lampiran di
+  Muse/Claude/Gemini/ChatGPT kini menawarkan **Ambil foto (kamera)**,
+  **Rekam video (kamera)** bila halaman menerima video, dan **Pilih dari
+  galeri/file**, menghormati jenis file yang diminta halaman (gambar /
+  video / dokumen) dan pilihan banyak file. Kamera memakai delegasi
+  intent Android dengan `FileProvider` sendiri
+  (`com.bukit.manager.fileprovider`); aplikasi tidak meminta izin CAMERA.
+  Batal memilih tidak membuat kotak chat macet.
+- **VPN Extension (jujur)** — halaman **VPN** kini menjelaskan bahwa
+  extension Urban VPN Proxy hanya untuk browser komputer
+  (Chrome/Edge/Firefox): Android WebView dan Chrome Android tidak bisa
+  menjalankan ekstensi Chrome, jadi extension tidak bisa dipasang/aktif
+  di dalam Bukit Manager dan aplikasi tidak berpura-pura extension
+  berjalan. Tombol **Buka Urban VPN Proxy Extension** membuka halaman
+  resmi extension di Chrome Web Store untuk browser yang mendukung
+  ekstensi, disertai **peringatan keamanan**: extension itu pernah
+  dilaporkan peneliti keamanan mengumpulkan percakapan AI (ChatGPT,
+  Claude, Gemini, dll.), jadi untuk akun Muse/AI lebih aman memakai
+  aplikasi VPN resmi atau VPN lain tepercaya. Status VPN perangkat yang
+  nyata dan satu tombol **Buka/Unduh Urban VPN** (aplikasi) tetap ada
+  sebagai satu-satunya cara VPN Urban melindungi slot di HP ini.
+- **Dialog menu mengikuti tema** — menu ⋮ kartu, menu di dalam slot,
+  pemilih platform, Bukit Talk, pilihan lampiran, dan dialog konfirmasi
+  kini memakai warna/sudut membulat tema aktif (terbaca di Ivory Emerald
+  maupun Bukit Pro gelap), item destruktif berwarna merah; tidak lagi
+  putih polos gaya lama.
+
 ## Baru di 1.2.0
 
 - **Tampilan grid seperti referensi** — header "BUKIT MANAGER" + lonceng
@@ -51,7 +122,8 @@ pengguna sendiri.
   VPN di Play Store** bila belum. Bukit Manager tidak menyediakan server
   VPN sendiri dan tidak menanam layanan Urban VPN; VPN berlaku untuk
   seluruh perangkat termasuk semua slot, jadi aktifkan Urban VPN dulu
-  sebelum membuka slot bila ingin IP berbeda.
+  sebelum membuka slot bila ingin IP berbeda. (Sejak 1.2.1 halaman ini
+  juga menjelaskan VPN extension dan peringatan keamanannya.)
 - **Bukit Talk** — jalan pintas broadcast + buka cepat akun terakhir
   aktif. Ini bukan chat antar-akun sungguhan dan tidak ada badge pesan
   karangan.
@@ -97,9 +169,11 @@ pengguna sendiri.
   Dashboard / Broadcast / Muat Ulang; panel tertutup lagi saat diketuk
   ulang, diketuk di luar, setelah aksi dipilih, atau otomatis 4 detik;
   tombol bisa digeser vertikal dan posisinya diingat; saat keyboard
-  terbuka tombol disembunyikan agar tidak menutupi kotak chat), menu hapus
-  data slot itu saja (logout tanpa mengganggu slot lain), dukungan upload
-  file, tombol Back menavigasi riwayat WebView dulu.
+  terbuka tombol disembunyikan agar tidak menutupi kotak chat), menu
+  **Hapus profil (reset slot)** untuk mengosongkan slot itu saja tanpa
+  mengganggu slot lain, tombol **+** percakapan dengan pilihan kamera
+  foto/video atau galeri/file, tombol Back menavigasi riwayat WebView
+  dulu.
 
 ## Perbaikan 1.1.3
 
@@ -130,14 +204,14 @@ pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.2.0.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.2.2.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.2.0: lihat catatan rilis v1.2.0 di GitHub.
+SHA-256 APK rilis 1.2.2: lihat catatan rilis v1.2.2 di GitHub.
 
 ## Cara Pakai
 
@@ -150,7 +224,9 @@ SHA-256 APK rilis 1.2.0: lihat catatan rilis v1.2.0 di GitHub.
 3. Ketuk kartu untuk membuka akun, bintang untuk favorit, dan menu **⋮**
    untuk **Edit** (nama, platform, sisa token manual + persen, foto
    profil dari galeri, warna avatar, favorit, grup/label), ganti platform,
-   atau pilih foto. Tekan lama kartu juga membuka Edit. Foto profil
+   pilih/hapus foto, atau **Hapus profil (reset slot)** untuk
+   mengosongkan slot seperti baru. Tekan lama kartu juga membuka Edit.
+   Foto profil
    diambil otomatis dari akun yang login bila halaman platform
    menampilkannya.
 4. Tombol **Broadcast** mengirim satu pesan ke target pilihan (semua /
@@ -158,14 +234,22 @@ SHA-256 APK rilis 1.2.0: lihat catatan rilis v1.2.0 di GitHub.
    tersimpan, atau "Simpan sebagai template" untuk menyimpan pesan baru.
    **Bukit Talk** adalah jalan pintas broadcast + akun terakhir aktif.
 5. **Monitor** menunjukkan status slot & broadcast, **Sesi** daftar akun
-   terakhir aktif, dan **VPN** status VPN + tombol Urban VPN resmi.
+   terakhir aktif, dan **VPN** berisi Ninja VPN sebagai pilihan utama
+   (pasang sekali, lalu aktifkan dari sini), status VPN perangkat, dan
+   Urban VPN sebagai pilihan kedua. Chip token di atas percakapan slot
+   menampilkan persen token akun itu; ketuk chip untuk mengisi manual.
 6. Di **Pengaturan**, ekspor backup JSON sebelum ganti HP atau untuk
    berjaga-jaga; impor untuk memulihkan pengaturan. Sesi login tidak
    termasuk dalam backup.
 7. Di dalam slot, ketuk tombol kecil **⋯** di tepi kanan untuk menu
    Dashboard / Broadcast / Muat Ulang. Geser tombol itu ke atas/bawah bila
    posisinya mengganggu; posisinya diingat untuk semua slot.
-8. Untuk logout satu akun: buka slotnya → menu ⋮ → "Hapus data slot ini".
+8. Untuk logout/reset satu akun: menu ⋮ pada kartu (atau di dalam slot)
+   → **Hapus profil (reset slot)** → konfirmasi. Slot jadi kosong seperti
+   baru; akun di platformnya tidak terhapus.
+9. Untuk melampirkan foto/video di percakapan: ketuk tombol **+** di
+   halaman platform, lalu pilih **Ambil foto/Rekam video (kamera)** atau
+   **Pilih dari galeri/file**.
 
 ## Keterbatasan (jujur)
 
@@ -183,12 +267,23 @@ SHA-256 APK rilis 1.2.0: lihat catatan rilis v1.2.0 di GitHub.
 - Foto/nama profil otomatis bersifat *best-effort*: bergantung pada
   tampilan halaman platform yang sudah login. Bila tidak ditemukan, kartu
   memakai inisial/nomor dan foto bisa dipilih manual dari galeri.
-- Sisa token **tidak** bisa dibaca otomatis secara andal dari web
-  platform, jadi diisi manual oleh pengguna; aplikasi tidak mengarang
-  angka token.
-- VPN dijalankan aplikasi resmi Urban VPN (atau VPN lain pilihanmu) dan
-  berlaku untuk seluruh perangkat; Bukit Manager hanya menampilkan status
-  VPN sistem dan jalan pintas membuka Urban VPN/Play Store.
+- Sisa kuota token **tidak** bisa dibaca otomatis secara andal dari web
+  platform. Chip token di slot menampilkan, berurutan: persen sisa isian
+  manual pengguna, persen pemakaian yang benar-benar tampil di halaman
+  (berlabel "halaman"), atau perkiraan token teks percakapan yang
+  terlihat (berlabel "perkiraan", bukan sisa kuota). Aplikasi tidak
+  mengarang sisa kuota.
+- Ninja VPN adalah aplikasi terpisah yang harus dipasang sekali; tidak
+  ada cara sah mengaktifkan server Ninja dari dalam Bukit Manager tanpa
+  aplikasi mereka, dan ekstensi Chrome Ninja/Urban tidak bisa berjalan
+  di Android WebView / Chrome Android. Halaman VPN menampilkan status
+  VPN sistem yang nyata dan jalan pintas membuka Ninja VPN (pilihan
+  utama), aplikasi Urban VPN, atau halaman extension Urban beserta
+  peringatan keamanannya. VPN berlaku untuk seluruh perangkat.
+- Reset profil membersihkan sesi dari proses slot itu sendiri: bila slot
+  tidak sedang berjalan, sesi baru benar-benar terhapus saat slot dibuka
+  sekali lagi (sebelum halaman dimuat); metadata profil sudah hilang dari
+  dashboard sejak reset dikonfirmasi.
 - Login Claude/Gemini/ChatGPT di WebView mengikuti kebijakan masing-masing
   platform; sebagian platform dapat meminta verifikasi tambahan.
 - Backup hanya mencakup pengaturan aplikasi, **bukan sesi login dan bukan
@@ -218,7 +313,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.2.0.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.2.2.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -237,5 +332,5 @@ make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
 ```
 
-Package: `com.bukit.manager` • versionName 1.2.0 • versionCode 6 •
+Package: `com.bukit.manager` • versionName 1.2.2 • versionCode 8 •
 minSdk 28 • targetSdk 34.

@@ -1,7 +1,6 @@
 package com.bukit.manager;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -14,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -38,9 +38,13 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Layar satu slot akun. Subclass Slot1Activity..Slot200Activity (dihasilkan
@@ -64,6 +68,12 @@ public abstract class SlotActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private boolean pageLoaded = false;
     private int broadcastRetries = 0;
+    /** File hasil kamera yang sedang ditunggu untuk tombol + percakapan. */
+    private File pendingCameraFile;
+    private Uri pendingCameraUri;
+    /** True sekali setelah reset dibersihkan: jangan catat "terakhir dibuka". */
+    private boolean skipMarkOpenedOnce = false;
+    private boolean leavingAfterReset = false;
 
     // Tombol menu melayang kecil + panelnya (tidak tampil terus-menerus).
     private FrameLayout rootView;
@@ -78,27 +88,87 @@ public abstract class SlotActivity extends Activity {
     private final Handler dockHandler = new Handler(Looper.getMainLooper());
     private final Runnable dockAutoClose = this::closeDock;
 
+    // Chip token di top bar (1.2.2): persen manual / persen dari halaman /
+    // perkiraan token percakapan terlihat. Ketuk = Edit token slot ini.
+    private Store.Theme slotTheme;
+    private LinearLayout tokenChip;
+    private TextView tokenChipText;
+    private FrameLayout tokenChipBar;
+    private View tokenChipFill;
+    private long estimatedChatTokens = -1;
+    private final Handler tokenHandler = new Handler(Looper.getMainLooper());
+    private final Runnable tokenScrapeLoop = new Runnable() {
+        @Override public void run() {
+            scrapeTokenInfo();
+            tokenHandler.postDelayed(this, 7000);
+        }
+    };
+
     private final BroadcastReceiver broadcastReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (Store.ACTION_BROADCAST.equals(intent.getAction())) {
                 broadcastRetries = 0;
                 tryDeliverBroadcast();
+            } else if (Store.ACTION_RESET_SLOT.equals(intent.getAction())
+                    && intent.getIntExtra("slot", 0) == slotNumber()) {
+                // Profil slot ini di-reset dari dashboard/dialog Edit saat
+                // proses slot sedang berjalan: bersihkan sesi sekarang juga.
+                handleResetNow();
             }
         }
     };
+
+    /**
+     * Bersihkan sesi login slot ini saja (cookie, localStorage/WebStorage,
+     * cache, riwayat, data formulir). Direktori data WebView slot ini
+     * terpisah per proses, jadi slot lain tidak tersentuh.
+     */
+    private void clearSessionData() {
+        CookieManager cm = CookieManager.getInstance();
+        cm.removeAllCookies(null);
+        cm.flush();
+        WebStorage.getInstance().deleteAllData();
+        if (webView != null) {
+            webView.clearCache(true);
+            webView.clearHistory();
+            webView.clearFormData();
+            webView.clearSslPreferences();
+        }
+    }
+
+    /** Reset profil diterima saat slot berjalan: bersihkan sesi lalu tutup slot. */
+    private void handleResetNow() {
+        if (leavingAfterReset) return;
+        leavingAfterReset = true;
+        Store.clearResetPending(this, slotNumber());
+        clearSessionData();
+        Toast.makeText(this, "Profil slot " + slotNumber()
+                + " dihapus, sesi dibersihkan", Toast.LENGTH_SHORT).show();
+        goDashboard();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         int slot = slotNumber();
         Store.Theme theme = Store.theme(this);
+        slotTheme = theme;
         getWindow().setStatusBarColor(theme.background);
         int flags = getWindow().getDecorView().getSystemUiVisibility();
         if (theme.dark) flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         else flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         getWindow().getDecorView().setSystemUiVisibility(flags);
-        Store.markOpened(this, slot);
+        // Penanda reset dari dashboard: sesi dibersihkan sebelum halaman
+        // dimuat (di bawah, setelah WebView dibuat) dan slot tetap tampil
+        // "Belum dibuka" sampai dibuka lagi sebagai slot kosong.
+        boolean resetPending = Store.isResetPending(this, slot);
+        if (resetPending) {
+            Store.clearResetPending(this, slot);
+            skipMarkOpenedOnce = true;
+        } else {
+            Store.markOpened(this, slot);
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(theme.background);
@@ -167,6 +237,39 @@ public abstract class SlotActivity extends Activity {
         tp.leftMargin = Ui.dp(this, 10);
         topBar.addView(titles, tp);
 
+        // Chip token persen, kecil di top bar agar tidak menutupi kotak chat.
+        tokenChip = new LinearLayout(this);
+        tokenChip.setOrientation(LinearLayout.VERTICAL);
+        tokenChip.setGravity(Gravity.CENTER);
+        tokenChip.setPadding(Ui.dp(this, 8), Ui.dp(this, 4),
+                Ui.dp(this, 8), Ui.dp(this, 5));
+        tokenChip.setBackground(Ui.roundedStroke(theme.sagePale,
+                theme.cardStroke, 1, 12, this));
+        tokenChip.setContentDescription("Token akun ini. Ketuk untuk mengisi "
+                + "sisa token dan persennya.");
+        tokenChipText = Ui.text(this, "Token \u2014", 10,
+                theme.dark ? theme.text : theme.primary, true);
+        tokenChipText.setSingleLine(true);
+        tokenChipText.setGravity(Gravity.CENTER);
+        tokenChip.addView(tokenChipText);
+        tokenChipBar = new FrameLayout(this);
+        tokenChipBar.setBackground(Ui.rounded(theme.cardStroke, 999, this));
+        tokenChipFill = new View(this);
+        tokenChipFill.setBackground(Ui.rounded(theme.primary, 999, this));
+        tokenChipBar.addView(tokenChipFill,
+                new FrameLayout.LayoutParams(0, Ui.dp(this, 4)));
+        LinearLayout.LayoutParams chipBarLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
+        chipBarLp.topMargin = Ui.dp(this, 3);
+        tokenChip.addView(tokenChipBar, chipBarLp);
+        tokenChip.setOnClickListener(v -> Ui.showEditSlotDialog(this, slot,
+                this::updateTokenChip, s -> startPhotoPicker()));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 108), Ui.dp(this, 40));
+        chipLp.leftMargin = Ui.dp(this, 8);
+        topBar.addView(tokenChip, chipLp);
+        updateTokenChip();
+
         Button reload = iconButton(theme, "⟳", "Muat ulang");
         reload.setOnClickListener(v -> webView.reload());
         topBar.addView(reload, new LinearLayout.LayoutParams(
@@ -176,7 +279,7 @@ public abstract class SlotActivity extends Activity {
         menu.setOnClickListener(v -> showMenu());
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
                 Ui.dp(this, 40), Ui.dp(this, 40));
-        mp.leftMargin = Ui.dp(this, 6);
+        mp.leftMargin = Ui.dp(this, 4);
         topBar.addView(menu, mp);
 
         column.addView(topBar);
@@ -200,15 +303,21 @@ public abstract class SlotActivity extends Activity {
 
         setContentView(root);
 
-        // Terima broadcast saat slot ini sedang berjalan.
+        // Terima broadcast + perintah reset saat slot ini sedang berjalan.
         IntentFilter filter = new IntentFilter(Store.ACTION_BROADCAST);
+        filter.addAction(Store.ACTION_RESET_SLOT);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(broadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(broadcastReceiver, filter);
         }
 
-        if (savedInstanceState == null) {
+        if (resetPending) {
+            // Bersihkan cookie/localStorage/cache slot ini SEBELUM memuat
+            // halaman platform (kini Muse), jangan pulihkan state lama.
+            clearSessionData();
+            webView.loadUrl(homeUrl());
+        } else if (savedInstanceState == null) {
             webView.loadUrl(homeUrl());
         } else {
             webView.restoreState(savedInstanceState);
@@ -472,6 +581,8 @@ public abstract class SlotActivity extends Activity {
                 view.postDelayed(SlotActivity.this::tryDeliverBroadcast, 1200);
                 // Ambil foto/nama profil akun yang login (best-effort).
                 view.postDelayed(SlotActivity.this::scrapeProfile, 2800);
+                // Persen token dari halaman + perkiraan token percakapan.
+                view.postDelayed(SlotActivity.this::scrapeTokenInfo, 1400);
             }
         });
 
@@ -487,17 +598,10 @@ public abstract class SlotActivity extends Activity {
             public boolean onShowFileChooser(WebView view,
                                              ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                // Batalkan callback lama agar input lama tidak macet.
+                deliverFileResult(null);
                 fileCallback = callback;
-                Intent intent = params.createIntent();
-                try {
-                    startActivityForResult(intent, REQ_FILE_CHOOSER);
-                } catch (Exception e) {
-                    fileCallback = null;
-                    Toast.makeText(SlotActivity.this,
-                            "Tidak ada aplikasi pemilih file", Toast.LENGTH_SHORT).show();
-                    return false;
-                }
+                showAttachmentChooser(params);
                 return true;
             }
         });
@@ -508,6 +612,121 @@ public abstract class SlotActivity extends Activity {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    /** Kirim hasil file chooser tepat sekali (null = batal). */
+    private void deliverFileResult(Uri[] result) {
+        if (fileCallback != null) {
+            ValueCallback<Uri[]> cb = fileCallback;
+            fileCallback = null;
+            cb.onReceiveValue(result);
+        }
+    }
+
+    private boolean acceptMatches(String[] acceptTypes, String kind) {
+        if (acceptTypes == null || acceptTypes.length == 0) return true;
+        for (String t : acceptTypes) {
+            if (t == null) continue;
+            String type = t.trim().toLowerCase(Locale.ROOT);
+            if (type.isEmpty() || "*/*".equals(type)) return true;
+            if (type.startsWith(kind + "/")) return true;
+            if ("image".equals(kind) && (type.endsWith(".jpg") || type.endsWith(".jpeg")
+                    || type.endsWith(".png") || type.endsWith(".gif")
+                    || type.endsWith(".webp") || type.endsWith(".heic"))) return true;
+            if ("video".equals(kind) && (type.endsWith(".mp4") || type.endsWith(".mov")
+                    || type.endsWith(".webm") || type.endsWith(".mkv"))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Tombol + / lampiran di percakapan (Muse, Claude, Gemini, ChatGPT):
+     * tawarkan kamera DAN galeri/file, menghormati accept types halaman
+     * (gambar/video/dokumen) dan mode multiple dari createIntent().
+     */
+    private void showAttachmentChooser(WebChromeClient.FileChooserParams params) {
+        String[] accept = params.getAcceptTypes();
+        boolean wantImage = acceptMatches(accept, "image");
+        boolean wantVideo = acceptMatches(accept, "video");
+        List<String> items = new ArrayList<>();
+        List<String> actions = new ArrayList<>();
+        if (wantImage) {
+            items.add("\uD83D\uDCF7  Ambil foto (kamera)");
+            actions.add("camera_photo");
+        }
+        if (wantVideo) {
+            items.add("\uD83C\uDFA5  Rekam video (kamera)");
+            actions.add("camera_video");
+        }
+        items.add(wantImage || wantVideo
+                ? "\uD83D\uDDBC  Pilih dari galeri/file"
+                : "\uD83D\uDCC1  Pilih file");
+        actions.add("gallery");
+        if (items.size() == 1) {
+            launchGalleryChooser(params);
+            return;
+        }
+        // Ketuk di luar dialog / Back = batal: callback dikirim null agar
+        // input lampiran di halaman tidak macet.
+        Ui.showThemedMenu(this, "Lampirkan", null, items, null, which -> {
+            switch (actions.get(which)) {
+                case "camera_photo": launchCamera(false, params); break;
+                case "camera_video": launchCamera(true, params); break;
+                default: launchGalleryChooser(params); break;
+            }
+        }, () -> deliverFileResult(null));
+    }
+
+    private void launchGalleryChooser(WebChromeClient.FileChooserParams params) {
+        Intent intent = params.createIntent();
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_FILE_CHOOSER);
+        } catch (Exception e) {
+            deliverFileResult(null);
+            Toast.makeText(this, "Tidak ada aplikasi pemilih file",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * Kamera lewat delegasi ACTION_IMAGE_CAPTURE / ACTION_VIDEO_CAPTURE:
+     * aplikasi kamera yang mengambil gambar, Bukit Manager tidak meminta
+     * izin CAMERA. Hasil ditulis ke URI FileProvider sendiri.
+     */
+    private void launchCamera(boolean video,
+                              WebChromeClient.FileChooserParams params) {
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss",
+                Locale.ROOT).format(new java.util.Date());
+        pendingCameraFile = new File(FileProvider.cameraDir(this),
+                (video ? "VID_" : "IMG_") + stamp + (video ? ".mp4" : ".jpg"));
+        pendingCameraUri = FileProvider.uriForFile(this, pendingCameraFile);
+        Intent intent = new Intent(video
+                ? MediaStore.ACTION_VIDEO_CAPTURE
+                : MediaStore.ACTION_IMAGE_CAPTURE);
+        intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+        intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(ClipData.newRawUri("hasil kamera", pendingCameraUri));
+        // Beri izin tulis/baca ke aplikasi kamera yang akan menangani intent.
+        List<android.content.pm.ResolveInfo> handlers = getPackageManager()
+                .queryIntentActivities(intent,
+                        android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+        for (android.content.pm.ResolveInfo info : handlers) {
+            grantUriPermission(info.activityInfo.packageName, pendingCameraUri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        try {
+            startActivityForResult(intent, REQ_FILE_CHOOSER);
+        } catch (Exception e) {
+            pendingCameraFile = null;
+            pendingCameraUri = null;
+            // Kamera tidak tersedia: tawarkan galeri sebagai jalan keluar.
+            Toast.makeText(this, "Kamera tidak tersedia, pilih dari galeri",
+                    Toast.LENGTH_SHORT).show();
+            launchGalleryChooser(params);
+        }
     }
 
     @Override
@@ -521,7 +740,18 @@ public abstract class SlotActivity extends Activity {
         }
         if (requestCode == REQ_FILE_CHOOSER && fileCallback != null) {
             Uri[] result = null;
-            if (resultCode == RESULT_OK && data != null) {
+            if (pendingCameraUri != null) {
+                // Hasil kamera: file ditulis aplikasi kamera ke URI kita.
+                if (resultCode == RESULT_OK && pendingCameraFile != null
+                        && pendingCameraFile.exists()
+                        && pendingCameraFile.length() > 0) {
+                    result = new Uri[]{pendingCameraUri};
+                } else if (pendingCameraFile != null && pendingCameraFile.exists()) {
+                    pendingCameraFile.delete(); // batal/gagal: bersihkan file kosong
+                }
+                pendingCameraFile = null;
+                pendingCameraUri = null;
+            } else if (resultCode == RESULT_OK && data != null) {
                 if (data.getClipData() != null) {
                     int n = data.getClipData().getItemCount();
                     result = new Uri[n];
@@ -532,8 +762,7 @@ public abstract class SlotActivity extends Activity {
                     result = new Uri[]{data.getData()};
                 }
             }
-            fileCallback.onReceiveValue(result);
-            fileCallback = null;
+            deliverFileResult(result);
         }
     }
 
@@ -572,6 +801,111 @@ public abstract class SlotActivity extends Activity {
                             : "Gagal menyimpan foto (maks 5 MB)",
                     Toast.LENGTH_LONG).show());
         }).start();
+    }
+
+    /**
+     * Perbarui chip token di top bar. Prioritas sumber angka (selalu
+     * berlabel jujur): 1) persen sisa isian manual user, 2) persen yang
+     * benar-benar tampil di halaman platform, 3) perkiraan token dari teks
+     * percakapan yang terlihat (~4 karakter/token, BUKAN sisa kuota).
+     */
+    private void updateTokenChip() {
+        if (tokenChipText == null) return;
+        int slot = slotNumber();
+        int manualPct = Store.slotTokenPercent(this, slot);
+        String manualToken = Store.slotToken(this, slot);
+        int pagePct = Store.usagePercent(this, slot);
+        boolean pageRemaining = Store.usagePercentIsRemaining(this, slot);
+        String label;
+        int fillPct = -1;
+        if (manualPct >= 0) {
+            label = "Sisa token " + manualPct + "%"
+                    + (manualToken.isEmpty() ? "" : " \u2022 " + manualToken);
+            fillPct = manualPct;
+        } else if (!manualToken.isEmpty()) {
+            label = "Sisa token " + manualToken;
+        } else if (pagePct >= 0 && pageRemaining) {
+            label = "Sisa token " + pagePct + "% (halaman)";
+            fillPct = pagePct;
+        } else if (pagePct >= 0) {
+            label = "Token terpakai " + pagePct + "% (halaman)";
+            fillPct = pagePct;
+        } else if (estimatedChatTokens >= 0) {
+            label = "\u2248" + formatTokenCount(estimatedChatTokens)
+                    + " token chat (perkiraan)";
+        } else {
+            label = "Token \u2014 ketuk isi";
+        }
+        tokenChipText.setText(label);
+        final int fp = fillPct;
+        tokenChipBar.post(() -> {
+            int w = tokenChipBar.getWidth();
+            ViewGroup.LayoutParams lp = tokenChipFill.getLayoutParams();
+            lp.width = fp < 0 ? 0 : Math.max(Ui.dp(this, 5), (int) (w * fp / 100f));
+            tokenChipFill.setLayoutParams(lp);
+        });
+    }
+
+    private static String formatTokenCount(long tokens) {
+        if (tokens >= 1000) {
+            double rb = tokens / 1000.0;
+            return (rb >= 100 ? String.valueOf(Math.round(rb))
+                    : String.format(Locale.ROOT, "%.1f", rb).replace('.', ','))
+                    + "rb";
+        }
+        return String.valueOf(tokens);
+    }
+
+    /**
+     * Baca persen pemakaian yang tampil di halaman (bila ada) dan hitung
+     * perkiraan token teks percakapan yang termuat. Ringan: hanya membaca
+     * innerText area utama, dijalankan berkala 7 detik saat slot tampil.
+     */
+    private void scrapeTokenInfo() {
+        if (webView == null || !pageLoaded) return;
+        String js = "(function(){"
+                + "var out={pct:-1,kind:'',usage:'',chars:0};"
+                + "try{"
+                + "var main=document.querySelector('main,[role=main],article')"
+                + "||document.body;"
+                + "var raw=main?main.innerText||'':'';"
+                + "out.chars=raw.length;"
+                + "var text=raw.replace(/\\s+/g,' ');"
+                + "var m=null;"
+                + "var rem=[/(\\d{1,3}(?:[.,]\\d+)?)\\s*%\\s*(remaining|left|tersisa|sisa)/i,"
+                + "/(remaining|tersisa|sisa)[^0-9%]{0,30}(\\d{1,3}(?:[.,]\\d+)?)\\s*%/i];"
+                + "var used=[/(\\d{1,3}(?:[.,]\\d+)?)\\s*%\\s*(used|terpakai)/i,"
+                + "/(used|terpakai|usage|pemakaian)[^0-9%]{0,30}(\\d{1,3}(?:[.,]\\d+)?)\\s*%/i,"
+                + "/(\\d{1,3}(?:[.,]\\d+)?)\\s*%\\s*of your[^.]{0,40}(limit|usage|quota|kuota)/i];"
+                + "for(var i=0;i<rem.length&&!m;i++){m=text.match(rem[i]);"
+                + "if(m)out.kind='remaining';}"
+                + "for(var j=0;j<used.length&&!m;j++){m=text.match(used[j]);"
+                + "if(m)out.kind='used';}"
+                + "if(m){var num=null;"
+                + "for(var k=1;k<m.length;k++){if(m[k]&&/^[0-9]/.test(m[k])){num=m[k];break;}}"
+                + "if(num){out.pct=Math.round(parseFloat(num.replace(',','.')));"
+                + "out.usage=m[0].slice(0,60);}}"
+                + "}catch(e){}"
+                + "return JSON.stringify(out);"
+                + "})()";
+        webView.evaluateJavascript(js, value -> {
+            if (value == null || "null".equals(value)) return;
+            try {
+                String json = new JSONObject("{\"v\":" + value + "}").optString("v", "");
+                JSONObject o = new JSONObject(json);
+                int pct = o.optInt("pct", -1);
+                String kind = o.optString("kind", "");
+                String usage = o.optString("usage", "");
+                long chars = o.optLong("chars", 0);
+                if (pct >= 0 && pct <= 100 && !kind.isEmpty()) {
+                    Store.setUsagePercent(this, slotNumber(), pct,
+                            "remaining".equals(kind), usage);
+                }
+                if (chars > 0) estimatedChatTokens = Math.round(chars / 4.0);
+                updateTokenChip();
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     /**
@@ -676,55 +1010,56 @@ public abstract class SlotActivity extends Activity {
 
     private void showMenu() {
         String platformName = Store.PLATFORM_NAMES[Store.slotPlatform(this, slotNumber())];
-        String[] items = {
-                "Kembali ke Dashboard",
-                "Muat ulang halaman",
-                "Buka " + platformName + " (halaman awal)",
-                "Edit akun ini (nama, platform, token, foto)",
-                "Pilih foto profil dari galeri",
-                "Hapus data slot ini (logout)",
-        };
-        Ui.dialogBuilder(this, Store.theme(this))
-                .setTitle(Store.slotName(this, slotNumber()) + " — Slot " + slotNumber())
-                .setItems(items, (d, which) -> {
-                    switch (which) {
-                        case 0: goDashboard(); break;
-                        case 1: webView.reload(); break;
-                        case 2: webView.loadUrl(homeUrl()); break;
-                        case 3:
+        List<String> items = new ArrayList<>();
+        List<String> actions = new ArrayList<>();
+        items.add("Kembali ke Dashboard"); actions.add("dashboard");
+        items.add("Muat ulang halaman"); actions.add("reload");
+        items.add("Buka " + platformName + " (halaman awal)"); actions.add("home");
+        items.add("\u270E  Edit akun ini (nama, platform, token, foto)");
+        actions.add("edit");
+        items.add("Pilih foto profil dari galeri"); actions.add("photo");
+        if (Store.hasAvatar(this, slotNumber())) {
+            items.add("Hapus foto profil"); actions.add("delphoto");
+        }
+        items.add("Hapus profil (reset slot)"); actions.add("reset");
+        boolean[] danger = new boolean[items.size()];
+        danger[items.size() - 1] = true;
+        if (actions.contains("delphoto")) {
+            danger[actions.indexOf("delphoto")] = true;
+        }
+        Ui.showThemedMenu(this,
+                Store.slotName(this, slotNumber()) + " \u2014 Slot " + slotNumber()
+                        + " \u2022 " + platformName,
+                null, items, danger, which -> {
+                    switch (actions.get(which)) {
+                        case "dashboard": goDashboard(); break;
+                        case "reload": webView.reload(); break;
+                        case "home": webView.loadUrl(homeUrl()); break;
+                        case "edit":
                             Ui.showEditSlotDialog(this, slotNumber(),
-                                    () -> Toast.makeText(this,
-                                            "Tersimpan. Perubahan tampil saat slot dibuka lagi.",
-                                            Toast.LENGTH_SHORT).show(),
+                                    () -> {
+                                        updateTokenChip();
+                                        Toast.makeText(this,
+                                                "Tersimpan. Perubahan tampil saat slot dibuka lagi.",
+                                                Toast.LENGTH_SHORT).show();
+                                    },
                                     slot -> startPhotoPicker());
                             break;
-                        case 4: startPhotoPicker(); break;
-                        case 5: confirmClearData(); break;
+                        case "photo": startPhotoPicker(); break;
+                        case "delphoto":
+                            Store.deleteAvatar(this, slotNumber());
+                            Toast.makeText(this, "Foto profil dihapus",
+                                    Toast.LENGTH_SHORT).show();
+                            break;
+                        case "reset":
+                            // confirmResetSlot menulis penanda + broadcast;
+                            // receiver slot ini membersihkan sesi dan menutup
+                            // slot. Callback ini jaga-jaga bila broadcast
+                            // terlewat.
+                            Ui.confirmResetSlot(this, slotNumber(), this::handleResetNow);
+                            break;
                     }
-                })
-                .show();
-    }
-
-    private void confirmClearData() {
-        Ui.dialogBuilder(this, Store.theme(this))
-                .setTitle("Hapus data slot ini?")
-                .setMessage("Cookie, cache, dan sesi login slot " + slotNumber()
-                        + " akan dihapus (logout). Slot lain tidak terpengaruh.")
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Hapus", (d, w) -> {
-                    CookieManager cm = CookieManager.getInstance();
-                    cm.removeAllCookies(null);
-                    cm.flush();
-                    WebStorage.getInstance().deleteAllData();
-                    webView.clearCache(true);
-                    webView.clearHistory();
-                    webView.clearFormData();
-                    Store.deleteAvatar(this, slotNumber());
-                    webView.loadUrl(homeUrl());
-                    Toast.makeText(this, "Data slot " + slotNumber() + " dihapus",
-                            Toast.LENGTH_SHORT).show();
-                })
-                .show();
+                });
     }
 
     private void goDashboard() {
@@ -852,6 +1187,7 @@ public abstract class SlotActivity extends Activity {
 
     @Override
     protected void onPause() {
+        tokenHandler.removeCallbacks(tokenScrapeLoop);
         closeDock();
         super.onPause();
         CookieManager.getInstance().flush();
@@ -861,12 +1197,28 @@ public abstract class SlotActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        Store.markOpened(this, slotNumber());
+        if (Store.isResetPending(this, slotNumber()) && !leavingAfterReset) {
+            // Reset diminta saat slot di latar dan broadcast terlewat:
+            // bersihkan sesi sekarang dan muat halaman awal platform Muse.
+            Store.clearResetPending(this, slotNumber());
+            skipMarkOpenedOnce = true;
+            clearSessionData();
+            if (webView != null) webView.loadUrl(homeUrl());
+        }
+        if (skipMarkOpenedOnce) {
+            skipMarkOpenedOnce = false;
+        } else {
+            Store.markOpened(this, slotNumber());
+        }
         if (webView != null) webView.onResume();
+        updateTokenChip();
+        tokenHandler.removeCallbacks(tokenScrapeLoop);
+        tokenHandler.postDelayed(tokenScrapeLoop, 3000);
     }
 
     @Override
     protected void onDestroy() {
+        tokenHandler.removeCallbacks(tokenScrapeLoop);
         dockHandler.removeCallbacks(dockAutoClose);
         try {
             unregisterReceiver(broadcastReceiver);

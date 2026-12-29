@@ -49,11 +49,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.0 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.2 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
- * grid 2 kolom kartu akun: foto profil, status, sisa token manual),
- * Monitor, VPN (status + jalan pintas Urban VPN), Sesi, Pengaturan.
+ * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
+ * menu ⋮ bertema dengan hapus/reset profil), Monitor, VPN (Ninja VPN
+ * pilihan utama + Urban pilihan kedua + status VPN perangkat), Sesi,
+ * Pengaturan.
  */
 public class MainActivity extends Activity {
 
@@ -72,8 +74,12 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 2001;
     private static final int REQ_IMPORT = 2002;
     private static final int REQ_PHOTO = 2003;
+    private static final String NINJA_VPN_PACKAGE = "app.ninjavpn.android";
     private static final String URBAN_VPN_PACKAGE = "com.urbanvpn.android";
     private static final String URBAN_VPN_PREMIUM_PACKAGE = "com.urbanvpn.premium.android";
+    /** Halaman resmi Urban VPN Proxy Extension di Chrome Web Store. */
+    private static final String URBAN_EXTENSION_URL =
+            "https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -381,19 +387,16 @@ public class MainActivity extends Activity {
         }
         if (recent.isEmpty()) items.add("Belum ada akun yang pernah dibuka");
         final List<Integer> recentFinal = recent;
-        Ui.dialogBuilder(this, theme)
-                .setTitle("Bukit Talk")
-                .setMessage("Kirim satu pesan ke banyak akun lewat Broadcast, "
-                        + "atau buka cepat akun yang terakhir aktif:")
-                .setItems(items.toArray(new String[0]), (d, which) -> {
+        Ui.showThemedMenu(this, "Bukit Talk",
+                "Kirim satu pesan ke banyak akun lewat Broadcast, "
+                        + "atau buka cepat akun yang terakhir aktif:",
+                items, null, which -> {
                     if (which == 0) {
                         Ui.showBroadcastDialog(this, () -> showTab(tab));
                     } else if (which - 1 < recentFinal.size()) {
                         openSlot(recentFinal.get(which - 1));
                     }
-                })
-                .setNegativeButton("Tutup", null)
-                .show();
+                });
     }
 
     private LinearLayout.LayoutParams marginTop(int dpVal) {
@@ -583,54 +586,63 @@ public class MainActivity extends Activity {
         return days + " hari lalu";
     }
 
-    /** Menu kartu akun (tombol ⋮). */
+    /** Menu kartu akun (tombol ⋮), dialog mengikuti tema aktif. */
     private void showSlotMenu(int slot) {
         boolean fav = Store.isFavorite(this, slot);
         List<String> items = new ArrayList<>();
-        items.add("Buka akun");
-        items.add("\u270E  Edit (nama, platform, token, foto)");
+        List<String> actions = new ArrayList<>();
+        items.add("Buka akun"); actions.add("open");
+        items.add("\u270E  Edit (nama, platform, token, foto)"); actions.add("edit");
         items.add(fav ? "\u2606  Hapus dari favorit" : "\u2605  Tandai favorit");
-        items.add("Ganti platform\u2026");
-        items.add("Pilih foto dari galeri");
-        if (Store.hasAvatar(this, slot)) items.add("Hapus foto profil");
-        Ui.dialogBuilder(this, theme)
-                .setTitle(Store.slotName(this, slot) + " \u2014 Slot " + slot
-                        + " \u2022 " + Store.PLATFORM_NAMES[Store.slotPlatform(this, slot)])
-                .setItems(items.toArray(new String[0]), (d, which) -> {
-                    switch (which) {
-                        case 0: openSlot(slot); break;
-                        case 1: editSlot(slot); break;
-                        case 2:
+        actions.add("fav");
+        items.add("Ganti platform\u2026"); actions.add("platform");
+        items.add("Pilih foto dari galeri"); actions.add("photo");
+        if (Store.hasAvatar(this, slot)) {
+            items.add("Hapus foto profil"); actions.add("delphoto");
+        }
+        items.add("Hapus profil (reset slot)"); actions.add("reset");
+        boolean[] danger = new boolean[items.size()];
+        danger[items.size() - 1] = true;
+        if (actions.contains("delphoto")) {
+            danger[actions.indexOf("delphoto")] = true;
+        }
+        Ui.showThemedMenu(this,
+                Store.slotName(this, slot) + " \u2014 Slot " + slot
+                        + " \u2022 " + Store.PLATFORM_NAMES[Store.slotPlatform(this, slot)],
+                null, items, danger, which -> {
+                    switch (actions.get(which)) {
+                        case "open": openSlot(slot); break;
+                        case "edit": editSlot(slot); break;
+                        case "fav":
                             Store.setFavorite(this, slot, !fav);
                             showTab(tab);
                             break;
-                        case 3: showPlatformPicker(slot); break;
-                        case 4: startPhotoPicker(slot); break;
-                        case 5:
+                        case "platform": showPlatformPicker(slot); break;
+                        case "photo": startPhotoPicker(slot); break;
+                        case "delphoto":
                             Store.deleteAvatar(this, slot);
                             showTab(tab);
                             break;
+                        case "reset":
+                            Ui.confirmResetSlot(this, slot, () -> showTab(0));
+                            break;
                     }
-                })
-                .show();
+                });
     }
 
     private void showPlatformPicker(int slot) {
         int current = Store.slotPlatform(this, slot);
-        String[] items = new String[Store.PLATFORM_NAMES.length];
-        for (int i = 0; i < items.length; i++) {
-            items[i] = Store.PLATFORM_GLYPHS[i] + "  " + Store.PLATFORM_NAMES[i]
-                    + (i == current ? "  \u2713" : "");
+        List<String> items = new ArrayList<>();
+        for (int i = 0; i < Store.PLATFORM_NAMES.length; i++) {
+            items.add(Store.PLATFORM_GLYPHS[i] + "  " + Store.PLATFORM_NAMES[i]
+                    + (i == current ? "  \u2713" : ""));
         }
-        Ui.dialogBuilder(this, theme)
-                .setTitle("Platform slot " + slot)
-                .setItems(items, (d, which) -> {
-                    Store.setSlotPlatform(this, slot, which);
-                    platform = which;
-                    Store.setDashboardPlatform(this, which);
-                    showTab(0);
-                })
-                .show();
+        Ui.showThemedMenu(this, "Platform slot " + slot, null, items, null, which -> {
+            Store.setSlotPlatform(this, slot, which);
+            platform = which;
+            Store.setDashboardPlatform(this, which);
+            showTab(0);
+        });
     }
 
     /** Muat foto profil slot sebagai bitmap lingkaran kecil (cache per adapter). */
@@ -671,6 +683,9 @@ public class MainActivity extends Activity {
         private final int[] platforms = Store.allPlatforms(MainActivity.this);
         private final String[] tokens = Store.allTokens(MainActivity.this);
         private final int[] tokenPcts = Store.allTokenPercents(MainActivity.this);
+        private final int[] usagePcts = Store.allUsagePercents(MainActivity.this);
+        private final boolean[] usageRemaining =
+                Store.allUsageRemaining(MainActivity.this);
         private final Bitmap[] avatarCache = new Bitmap[Store.SLOT_COUNT + 1];
         private final TextView countLabel;
         private final View emptyBox;
@@ -865,9 +880,23 @@ public class MainActivity extends Activity {
 
             String token = tokens[slot];
             int pct = tokenPcts[slot];
-            h.token.setText(token == null || token.isEmpty()
-                    ? "Sisa token \u2014"
-                    : "Sisa token " + token + (pct >= 0 ? " (" + pct + "%)" : ""));
+            int pagePct = usagePcts[slot];
+            // Sinkron dengan chip token di dalam slot: manual didahulukan,
+            // lalu persen yang tampil di halaman platform (berlabel).
+            if (pct >= 0) {
+                h.token.setText("Sisa token " + pct + "%"
+                        + (token == null || token.isEmpty() ? "" : " \u2022 " + token));
+            } else if (token != null && !token.isEmpty()) {
+                h.token.setText("Sisa token " + token);
+            } else if (pagePct >= 0 && usageRemaining[slot]) {
+                h.token.setText("Sisa token " + pagePct + "% (halaman)");
+                pct = pagePct;
+            } else if (pagePct >= 0) {
+                h.token.setText("Token terpakai " + pagePct + "% (halaman)");
+                pct = pagePct;
+            } else {
+                h.token.setText("Sisa token \u2014");
+            }
             final int fillPct = pct;
             h.tokenBar.post(() -> {
                 int w = h.tokenBar.getWidth();
@@ -924,6 +953,7 @@ public class MainActivity extends Activity {
 
         page.addView(sectionTitle("VPN"));
         boolean vpn = isVpnActive();
+        boolean ninjaInstalled = isPackageInstalled(NINJA_VPN_PACKAGE);
         boolean urbanInstalled = isPackageInstalled(URBAN_VPN_PACKAGE);
         boolean urbanPremiumInstalled = isPackageInstalled(URBAN_VPN_PREMIUM_PACKAGE);
 
@@ -936,7 +966,7 @@ public class MainActivity extends Activity {
         card.addView(Ui.text(this, vpn
                 ? "Perangkat ini sedang memakai VPN. Semua slot Bukit Manager "
                         + "ikut memakai IP VPN tersebut."
-                : "Belum ada VPN yang aktif di perangkat ini. Aktifkan Urban VPN "
+                : "Belum ada VPN yang aktif di perangkat ini. Aktifkan VPN "
                         + "dulu sebelum membuka slot bila ingin IP berbeda.",
                 13, theme.textMuted, false), marginTop(6));
         Button refresh = Ui.pillButton(this, "Periksa lagi", theme.sagePale,
@@ -948,19 +978,75 @@ public class MainActivity extends Activity {
         card.addView(refresh, rp);
         page.addView(card);
 
-        page.addView(sectionTitle("Urban VPN"));
+        // Pilihan utama: Ninja VPN. Aplikasi terpisah yang dipasang sekali;
+        // sesudah itu cukup dibuka dari sini dan menekan Connect.
+        page.addView(sectionTitle("Ninja VPN (pilihan utama)"));
         page.addView(bodyText(
-                "Bukit Manager tidak menyediakan server VPN sendiri dan tidak bisa "
-                        + "menanam layanan Urban VPN di dalam aplikasi. VPN dijalankan "
-                        + "oleh aplikasi resmi Urban VPN dan berlaku untuk seluruh "
-                        + "perangkat, termasuk semua slot di sini.\n\n"
-                        + "Cara pakai: buka Urban VPN, pilih negara, ketuk Connect, "
-                        + "lalu kembali ke Bukit Manager dan buka slotmu. Status di "
-                        + "atas akan berubah jadi \u201CVPN aktif\u201D."));
+                "Ninja VPN gratis dan tanpa daftar akun: pasang sekali saja, "
+                        + "sesudah itu cukup ketuk tombol di bawah, tekan "
+                        + "Connect di Ninja VPN, lalu kembali ke Bukit Manager. "
+                        + "Status di atas akan terbaca \u201CVPN aktif\u201D dan "
+                        + "semua slot ikut memakai IP VPN tersebut.\n\n"
+                        + "Jujur soal batasnya: Ninja VPN adalah aplikasi "
+                        + "terpisah, jadi tidak bisa diaktifkan dari dalam Bukit "
+                        + "Manager tanpa memasangnya sekali, dan Bukit Manager "
+                        + "tidak menyediakan server VPN sendiri."));
+        Button ninjaBtn = Ui.pillButton(this,
+                ninjaInstalled ? "Aktifkan Ninja VPN"
+                        : "Pasang Ninja VPN (sekali saja)",
+                theme.primary, theme.onPrimary);
+        ninjaBtn.setTextSize(16);
+        ninjaBtn.setOnClickListener(v -> openVpnApp(NINJA_VPN_PACKAGE, ninjaInstalled));
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 54));
+        np.topMargin = Ui.dp(this, 14);
+        page.addView(ninjaBtn, np);
+
+        page.addView(sectionTitle("Pilihan lain: Urban VPN Extension"));
+        page.addView(bodyText(
+                "Extension Urban VPN Proxy hanya untuk browser komputer "
+                        + "(Chrome/Edge/Firefox); Android WebView dan Chrome "
+                        + "Android tidak bisa menjalankan ekstensi Chrome, jadi "
+                        + "extension tidak bisa aktif di dalam Bukit Manager. "
+                        + "Tombol di bawah membuka halaman resminya di Chrome Web "
+                        + "Store untuk browser yang mendukung ekstensi."));
+        Button extBtn = Ui.pillButton(this, "Buka Urban VPN Proxy Extension",
+                theme.primary, theme.onPrimary);
+        extBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(URBAN_EXTENSION_URL)));
+            } catch (Exception e) {
+                Toast.makeText(this, "Tidak bisa membuka Chrome Web Store",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
+        ep.topMargin = Ui.dp(this, 14);
+        page.addView(extBtn, ep);
+        TextView warn = Ui.text(this,
+                "\u26A0  Peringatan keamanan: extension Urban VPN pernah "
+                        + "dilaporkan peneliti keamanan mengumpulkan percakapan AI "
+                        + "(ChatGPT, Claude, Gemini, dan layanan AI lain) dari "
+                        + "browser tempat extension terpasang. Untuk akun Muse/AI "
+                        + "di aplikasi ini, lebih aman memakai aplikasi VPN resmi "
+                        + "atau VPN lain yang tepercaya. Keputusan tetap di tanganmu; "
+                        + "baca kebijakan privasinya sebelum memasang.",
+                13, Ui.dangerColor(theme), false);
+        warn.setLineSpacing(0, 1.3f);
+        page.addView(warn, marginTop(14));
+
+        page.addView(sectionTitle("Aplikasi Urban VPN"));
+        page.addView(bodyText(
+                "Atau pakai aplikasi Urban VPN resmi: buka, pilih negara, "
+                        + "ketuk Connect, lalu kembali ke Bukit Manager. VPN "
+                        + "Android berlaku untuk seluruh perangkat termasuk "
+                        + "semua slot."));
         Button urbanBtn = Ui.pillButton(this,
                 urbanInstalled || urbanPremiumInstalled
                         ? "Buka Urban VPN" : "Unduh Urban VPN di Play Store",
-                theme.primary, theme.onPrimary);
+                theme.sagePale, theme.dark ? theme.text : theme.primary);
         urbanBtn.setOnClickListener(v -> openUrbanVpn(urbanInstalled, urbanPremiumInstalled));
         LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
@@ -968,10 +1054,36 @@ public class MainActivity extends Activity {
         page.addView(urbanBtn, up);
         page.addView(bodyText(
                 "Catatan: satu VPN aktif berarti semua slot berbagi IP yang sama. "
-                        + "Untuk IP berbeda per akun, ganti negara/server di Urban VPN "
-                        + "sebelum membuka slot berikutnya. Bukit Manager tidak pernah "
-                        + "meminta kata sandi atau kredensial VPN-mu."));
+                        + "Untuk IP berbeda per akun, ganti negara/server di aplikasi "
+                        + "VPN sebelum membuka slot berikutnya. Bukit Manager tidak "
+                        + "pernah meminta kata sandi atau kredensial VPN-mu."));
         return scroll;
+    }
+
+    /** Buka aplikasi VPN bila terpasang; bila belum, Play Store (sekali pasang). */
+    private void openVpnApp(String pkg, boolean installed) {
+        if (installed) {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                try {
+                    startActivity(launch);
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("market://details?id=" + pkg)));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                        "https://play.google.com/store/apps/details?id=" + pkg)));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "Tidak bisa membuka Play Store",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void openUrbanVpn(boolean urbanInstalled, boolean urbanPremiumInstalled) {
@@ -1331,18 +1443,31 @@ public class MainActivity extends Activity {
                         + "ditemukan, kartu menampilkan inisial/nomor, dan kamu bisa "
                         + "memilih foto sendiri dari galeri lewat menu \u22EE \u2192 Edit. "
                         + "Foto pilihanmu tidak ditimpa foto otomatis.\n\n"
-                        + "Sisa token diisi manual di dialog Edit (mis. 31B + persen), "
-                        + "karena Muse dan platform lain tidak menampilkan sisa token "
-                        + "yang bisa dibaca otomatis dari web. Aplikasi tidak mengarang "
-                        + "angka token."));
+                        + "Chip token di atas percakapan slot menampilkan persen "
+                        + "token akun itu. Sumbernya berurutan: persen sisa isian "
+                        + "manualmu di dialog Edit (mis. 31B + persen, selalu "
+                        + "didahulukan), persen pemakaian yang benar-benar tampil "
+                        + "di halaman platform (berlabel \u201Chalaman\u201D), atau "
+                        + "perkiraan token teks percakapan yang terlihat "
+                        + "(\u22484 karakter per token, berlabel perkiraan dan "
+                        + "bukan sisa kuota). Ketuk chip untuk mengisi manual. "
+                        + "Aplikasi tidak mengarang sisa kuota."));
 
-        page.addView(sectionTitle("VPN Urban"));
+        page.addView(sectionTitle("Ninja VPN & VPN Lainnya"));
         page.addView(bodyText(
-                "Halaman VPN menunjukkan apakah VPN perangkat sedang aktif dan "
-                        + "menyediakan tombol membuka aplikasi resmi Urban VPN (atau "
-                        + "mengunduhnya di Play Store). VPN berlaku untuk seluruh "
-                        + "perangkat termasuk semua slot; Bukit Manager tidak menyediakan "
-                        + "server VPN sendiri."));
+                "Pilihan utama halaman VPN adalah Ninja VPN: gratis tanpa "
+                        + "daftar akun, dipasang sekali saja, sesudah itu cukup "
+                        + "dibuka dari Bukit Manager dan menekan Connect. Ninja "
+                        + "adalah aplikasi terpisah, jadi tidak bisa diaktifkan "
+                        + "dari dalam Bukit Manager tanpa memasangnya sekali. "
+                        + "Extension Urban VPN Proxy hanya untuk browser komputer "
+                        + "dan tidak bisa aktif di Android WebView; halaman VPN "
+                        + "menyediakan tombol ke halaman resminya, peringatan "
+                        + "keamanan soal laporan pengumpulan percakapan AI oleh "
+                        + "extension itu, status VPN perangkat yang nyata, dan "
+                        + "tombol aplikasi Urban VPN sebagai pilihan kedua. VPN "
+                        + "berlaku untuk seluruh perangkat termasuk semua slot; "
+                        + "Bukit Manager tidak menyediakan server VPN sendiri."));
 
         page.addView(sectionTitle("Slot, Favorit & Grup"));
         page.addView(bodyText(
@@ -1350,12 +1475,17 @@ public class MainActivity extends Activity {
                         + "sendiri. Ketuk kartu untuk membuka akun, bintang untuk favorit, "
                         + "dan menu \u22EE untuk Edit (nama, platform, sisa token, foto, "
                         + "grup/label mis. Kerja, Pribadi, Klien A), ganti platform, atau "
-                        + "pilih foto. Tekan lama kartu juga membuka Edit. Filter di halaman "
+                        + "pilih foto, hapus foto, atau Hapus profil (reset slot) "
+                        + "untuk mengosongkan slot itu seperti baru (nama, foto, "
+                        + "grup, favorit, sisa token, dan sesi login dihapus; "
+                        + "platform kembali ke Muse) tanpa mengganggu slot lain. "
+                        + "Tekan lama kartu juga membuka Edit. Filter di halaman "
                         + "Akun menyaring Semua, Favorit, Terakhir dibuka, Belum dibuka, "
                         + "atau grup tertentu. Di dalam slot, ketuk tombol kecil \u22EF di tepi "
                         + "kanan untuk menu Dashboard/Broadcast/Muat Ulang (bisa digeser "
-                        + "vertikal), dan menu \u22EE di atas untuk menghapus data "
-                        + "slot itu saja (logout) tanpa mengganggu slot lain."));
+                        + "vertikal), menu \u22EE di atas juga berisi Hapus profil, "
+                        + "dan tombol + di percakapan bisa mengambil foto/video "
+                        + "langsung dari kamera atau memilih dari galeri/file."));
 
         page.addView(sectionTitle("Cara Pakai"));
         page.addView(bodyText(
@@ -1367,7 +1497,9 @@ public class MainActivity extends Activity {
                         + "sebagai template. Slot target yang sedang terbuka menerimanya "
                         + "sekarang, slot target lain saat dibuka.\n"
                         + "4. Monitor menunjukkan status slot & broadcast, Sesi daftar "
-                        + "akun terakhir aktif, VPN status + Urban VPN.\n\n"
+                        + "akun terakhir aktif, VPN berisi Ninja VPN + status "
+                        + "VPN perangkat. Chip token di atas percakapan slot "
+                        + "menampilkan persen token akun itu.\n\n"
                         + "Catatan: 200 slot tersedia dan sesinya tersimpan terpisah, tetapi "
                         + "jumlah slot aktif bersamaan dibatasi RAM HP. Android dapat menutup "
                         + "proses slot di latar; membuka slot lagi memulihkan sesinya karena "
@@ -1376,7 +1508,8 @@ public class MainActivity extends Activity {
         page.addView(sectionTitle("Tentang"));
         page.addView(bodyText("Bukit Manager versi " + UpdateCheck.CURRENT_VERSION + "\n"
                 + Store.SLOT_COUNT + " slot multi-platform (Muse/Claude/Gemini/ChatGPT) "
-                        + "• Grid akun • Foto profil • Sisa token manual • VPN Urban\n"
+                        + "\u2022 Grid akun \u2022 Foto profil \u2022 Chip token persen \u2022 "
+                        + "Reset profil \u2022 Kamera di tombol + \u2022 Ninja VPN\n"
                 + "Untuk update, instal APK baru menimpa versi lama (jangan uninstall) "
                 + "agar sesi akun tetap tersimpan."));
 
@@ -1505,13 +1638,11 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
             return;
         }
-        Ui.dialogBuilder(this, theme)
-                .setTitle("Impor backup?")
-                .setMessage("Pengaturan saat ini (nama slot, warna, favorit, grup, "
+        Ui.showThemedConfirm(this, "Impor backup?",
+                "Pengaturan saat ini (nama slot, warna, favorit, grup, "
                         + "platform, sisa token, template, tema) akan ditimpa isi backup. "
-                        + "Sesi login dan foto profil tidak terpengaruh.")
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Impor", (d, w) -> {
+                        + "Sesi login dan foto profil tidak terpengaruh.",
+                "Impor", false, () -> {
                     try {
                         Store.importSettingsJson(this, json);
                         buildUi();
@@ -1522,7 +1653,6 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "Gagal mengimpor backup",
                                 Toast.LENGTH_LONG).show();
                     }
-                })
-                .show();
+                });
     }
 }

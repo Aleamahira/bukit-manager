@@ -1,6 +1,7 @@
 package com.bukit.manager;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.util.Base64;
 
@@ -32,6 +33,8 @@ public final class Store {
 
     public static final int SLOT_COUNT = 200;
     public static final String ACTION_BROADCAST = "com.bukit.manager.BROADCAST";
+    /** Broadcast internal: reset profil slot tertentu (extra "slot"). */
+    public static final String ACTION_RESET_SLOT = "com.bukit.manager.RESET_SLOT";
 
     /** Palet warna avatar yang tenang (muted), berputar untuk 200 slot. */
     public static final int[] AVATAR_COLORS = {
@@ -345,6 +348,118 @@ public final class Store {
         String v = loadSettings(ctx).getProperty("usageAt_" + slot);
         if (v == null) return 0;
         try { return Long.parseLong(v); } catch (NumberFormatException e) { return 0; }
+    }
+
+    // Persen pemakaian hasil scrape teks yang benar-benar tampil di halaman
+    // platform (1.2.2). usageRemain_=1 berarti persen SISA, 0 berarti persen
+    // TERPAKAI. -1 = tidak ada data persen dari halaman.
+    public static void setUsagePercent(Context ctx, int slot, int percent,
+                                       boolean remaining, String info) {
+        if (percent < 0 || percent > 100) return;
+        Properties p = loadSettings(ctx);
+        p.setProperty("usagePct_" + slot, String.valueOf(percent));
+        p.setProperty("usageRemain_" + slot, remaining ? "1" : "0");
+        if (info != null && !info.trim().isEmpty() && info.length() <= 80) {
+            p.setProperty("usage_" + slot, info.trim());
+        }
+        p.setProperty("usageAt_" + slot, String.valueOf(System.currentTimeMillis()));
+        saveSettings(ctx, p);
+    }
+
+    public static int usagePercent(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("usagePct_" + slot);
+        if (v != null) {
+            try {
+                int i = Integer.parseInt(v);
+                if (i >= 0 && i <= 100) return i;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
+    }
+
+    public static boolean usagePercentIsRemaining(Context ctx, int slot) {
+        return "1".equals(loadSettings(ctx).getProperty("usageRemain_" + slot));
+    }
+
+    public static int[] allUsagePercents(Context ctx) {
+        Properties p = loadSettings(ctx);
+        int[] out = new int[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            out[i] = -1;
+            String v = p.getProperty("usagePct_" + i);
+            if (v != null) {
+                try {
+                    int x = Integer.parseInt(v);
+                    if (x >= 0 && x <= 100) out[i] = x;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
+    public static boolean[] allUsageRemaining(Context ctx) {
+        Properties p = loadSettings(ctx);
+        boolean[] out = new boolean[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            out[i] = "1".equals(p.getProperty("usageRemain_" + i));
+        }
+        return out;
+    }
+
+    // ---------- hapus / reset profil slot (1.2.1) ----------
+    // Dashboard menghapus metadata slot + menulis penanda state/reset_N.txt.
+    // Sesi login (cookie/localStorage) hanya bisa dibersihkan dari proses
+    // slot itu sendiri (data directory suffix-nya sendiri), jadi:
+    //  - bila proses slot sedang berjalan, broadcast ACTION_RESET_SLOT
+    //    menyuruhnya membersihkan sesi saat itu juga lalu menutup diri;
+    //  - bila tidak berjalan, penanda dibaca SlotActivity saat slot dibuka
+    //    berikutnya dan sesi dibersihkan SEBELUM halaman dimuat.
+    // Slot lain tidak tersentuh. Akun di platformnya sendiri tidak terhapus.
+
+    private static File resetMarkerFile(Context ctx, int slot) {
+        return new File(stateDir(ctx), "reset_" + slot + ".txt");
+    }
+
+    public static boolean isResetPending(Context ctx, int slot) {
+        return resetMarkerFile(ctx, slot).exists();
+    }
+
+    public static void clearResetPending(Context ctx, int slot) {
+        File f = resetMarkerFile(ctx, slot);
+        if (f.exists()) f.delete();
+    }
+
+    /**
+     * Reset profil slot jadi kosong seperti baru: nama, foto, grup,
+     * favorit, sisa token, warna avatar, info pemakaian dihapus, platform
+     * kembali ke Muse, status terakhir dibuka dihapus, dan penanda reset
+     * ditulis agar sesi login dibersihkan proses slot itu sendiri.
+     */
+    public static void resetSlotProfile(Context ctx, int slot) {
+        Properties p = loadSettings(ctx);
+        String[] keys = {"name_", "nameAuto_", "color_", "fav_", "group_",
+                "groupColor_", "platform_", "token_", "tokenPct_",
+                "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_"};
+        for (String k : keys) p.remove(k + slot);
+        saveSettings(ctx, p);
+        File avatar = avatarFile(ctx, slot);
+        if (avatar.exists()) avatar.delete();
+        File last = new File(stateDir(ctx), "slot" + slot + "_last.txt");
+        if (last.exists()) last.delete();
+        File bcast = new File(stateDir(ctx), "slot" + slot + "_bcast.txt");
+        if (bcast.exists()) bcast.delete();
+        writeText(resetMarkerFile(ctx, slot),
+                String.valueOf(System.currentTimeMillis()));
+    }
+
+    /** Beri tahu proses slot (bila sedang berjalan) untuk membersihkan sesinya sekarang. */
+    public static void sendResetBroadcast(Context ctx, int slot) {
+        Intent intent = new Intent(ACTION_RESET_SLOT);
+        intent.setPackage(ctx.getPackageName());
+        intent.putExtra("slot", slot);
+        ctx.sendBroadcast(intent);
     }
 
 
