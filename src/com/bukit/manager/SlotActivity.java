@@ -64,7 +64,11 @@ public abstract class SlotActivity extends Activity {
         super.onCreate(savedInstanceState);
         int slot = slotNumber();
         Store.Theme theme = Store.theme(this);
-        getWindow().setStatusBarColor(theme.headerDark);
+        getWindow().setStatusBarColor(theme.background);
+        int flags = getWindow().getDecorView().getSystemUiVisibility();
+        if (theme.dark) flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        else flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
         Store.markOpened(this, slot);
 
         FrameLayout root = new FrameLayout(this);
@@ -77,7 +81,7 @@ public abstract class SlotActivity extends Activity {
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackgroundColor(theme.headerDark);
+        topBar.setBackgroundColor(theme.card);
         topBar.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
 
         TextView avatar = new TextView(this);
@@ -93,19 +97,19 @@ public abstract class SlotActivity extends Activity {
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(Ui.text(this, name, 15, Color.WHITE, true));
+        titles.addView(Ui.text(this, name, 15, theme.dark ? theme.text : theme.primary, true));
         titles.addView(Ui.text(this, "Slot " + slot + " dari " + Store.SLOT_COUNT,
-                11, Color.argb(190, 255, 255, 255), false));
+                11, theme.textMuted, false));
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tp.leftMargin = Ui.dp(this, 10);
         topBar.addView(titles, tp);
 
-        Button reload = Ui.pillButton(this, "⟳", Color.argb(40, 255, 255, 255), Color.WHITE);
+        Button reload = Ui.pillButton(this, "⟳", theme.sagePale, theme.dark ? theme.text : theme.primary);
         reload.setOnClickListener(v -> webView.reload());
         topBar.addView(reload);
 
-        Button menu = Ui.pillButton(this, "⋮", Color.argb(40, 255, 255, 255), Color.WHITE);
+        Button menu = Ui.pillButton(this, "⋮", theme.sagePale, theme.dark ? theme.text : theme.primary);
         menu.setOnClickListener(v -> showMenu());
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -116,6 +120,8 @@ public abstract class SlotActivity extends Activity {
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
+        progress.getProgressDrawable().setColorFilter(theme.primary,
+                android.graphics.PorterDuff.Mode.SRC_IN);
         column.addView(progress, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 3)));
 
@@ -128,20 +134,20 @@ public abstract class SlotActivity extends Activity {
         // Floating dock kecil di kanan bawah.
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setBackground(Ui.rounded(theme.headerDark, 24, this));
+        dock.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 24, this));
         dock.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-        dock.setElevation(Ui.dp(this, 8));
+        dock.setElevation(Ui.dp(this, 5));
 
-        Button dash = Ui.pillButton(this, "⌂ Dashboard", Color.TRANSPARENT, Color.WHITE);
+        Button dash = Ui.pillButton(this, "⌂ Dashboard", Color.TRANSPARENT, theme.text);
         dash.setOnClickListener(v -> goDashboard());
         dock.addView(dash);
-        Button bc = Ui.pillButton(this, "📣 Broadcast", theme.accent, Color.WHITE);
+        Button bc = Ui.pillButton(this, "Broadcast", theme.primary, theme.onPrimary);
         bc.setOnClickListener(v -> Ui.showBroadcastDialog(this, null));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bp.topMargin = Ui.dp(this, 6);
         dock.addView(bc, bp);
-        Button rl = Ui.pillButton(this, "⟳ Muat Ulang", Color.TRANSPARENT, Color.WHITE);
+        Button rl = Ui.pillButton(this, "⟳ Muat Ulang", Color.TRANSPARENT, theme.text);
         rl.setOnClickListener(v -> webView.reload());
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -281,7 +287,7 @@ public abstract class SlotActivity extends Activity {
                 "Edit nama & warna slot ini",
                 "Hapus data slot ini (logout)",
         };
-        new AlertDialog.Builder(this)
+        Ui.dialogBuilder(this, Store.theme(this))
                 .setTitle(Store.slotName(this, slotNumber()) + " — Slot " + slotNumber())
                 .setItems(items, (d, which) -> {
                     switch (which) {
@@ -301,7 +307,7 @@ public abstract class SlotActivity extends Activity {
     }
 
     private void confirmClearData() {
-        new AlertDialog.Builder(this)
+        Ui.dialogBuilder(this, Store.theme(this))
                 .setTitle("Hapus data slot ini?")
                 .setMessage("Cookie, cache, dan sesi login slot " + slotNumber()
                         + " akan dihapus (logout). Slot lain tidak terpengaruh.")
@@ -341,6 +347,7 @@ public abstract class SlotActivity extends Activity {
         final int slot = slotNumber();
         final Store.Broadcast bc = Store.currentBroadcast(this);
         if (bc == null) return;
+        if (!bc.isTarget(slot)) return; // bukan target broadcast ini
         if (Store.broadcastStatus(this, slot, bc.timestamp) != null) return; // sudah diproses
 
         String js = buildInjectScript(bc.message);

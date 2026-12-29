@@ -8,7 +8,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Penyimpanan bersama antar-proses.
@@ -28,61 +33,97 @@ public final class Store {
     public static final int SLOT_COUNT = 200;
     public static final String ACTION_BROADCAST = "com.bukit.manager.BROADCAST";
 
-    /** Palet warna avatar bertema bukit, berputar untuk 200 slot. */
+    /** Palet warna avatar yang tenang (muted), berputar untuk 200 slot. */
     public static final int[] AVATAR_COLORS = {
-            Color.parseColor("#1B7A4D"), // hijau bukit
-            Color.parseColor("#E07840"), // oranye terakota
-            Color.parseColor("#2E9E63"), // hijau muda
-            Color.parseColor("#B8542E"), // terakota tua
-            Color.parseColor("#0B3D2E"), // zamrud tua
-            Color.parseColor("#D9A441"), // kuning pasir
-            Color.parseColor("#4E7A5A"), // hijau kabut
-            Color.parseColor("#C96F4A"), // tanah liat
-            Color.parseColor("#35705A"), // hijau pinus
-            Color.parseColor("#8A6D3B"), // cokelat tanah
+            Color.parseColor("#A8BFA5"), // sage
+            Color.parseColor("#0E4D3A"), // emerald
+            Color.parseColor("#8FA8B8"), // biru debu
+            Color.parseColor("#C4A484"), // pasir
+            Color.parseColor("#B08D8D"), // mawar pudar
+            Color.parseColor("#7D8C74"), // lumut
+            Color.parseColor("#94A3B8"), // slate
+            Color.parseColor("#C2B280"), // khaki lembut
+            Color.parseColor("#6B8E7B"), // hijau teh
+            Color.parseColor("#A79BB5"), // lavender pudar
     };
 
     public static final String[] AVATAR_COLOR_NAMES = {
-            "Hijau Bukit", "Terakota", "Hijau Muda", "Terakota Tua", "Zamrud",
-            "Pasir", "Hijau Kabut", "Tanah Liat", "Pinus", "Tanah"
+            "Sage", "Emerald", "Biru Debu", "Pasir", "Mawar",
+            "Lumut", "Slate", "Khaki", "Hijau Teh", "Lavender"
     };
 
-    /** Tema warna dashboard. */
+    /** Palet warna label grup yang tenang. */
+    public static final int[] GROUP_COLORS = {
+            Color.parseColor("#0E4D3A"), // emerald
+            Color.parseColor("#7D8C74"), // lumut
+            Color.parseColor("#5B7A8C"), // biru debu tua
+            Color.parseColor("#A9714B"), // tanah liat
+            Color.parseColor("#8C5B6E"), // mawar tua
+            Color.parseColor("#6E6E5A"), // zaitun
+            Color.parseColor("#4F6172"), // slate tua
+            Color.parseColor("#96762E"), // kuningan pudar
+    };
+
+    public static final String[] GROUP_COLOR_NAMES = {
+            "Emerald", "Lumut", "Biru Debu", "Tanah Liat",
+            "Mawar", "Zaitun", "Slate", "Kuningan"
+    };
+
+    /**
+     * Tema warna tenang & profesional. Utama: "Ivory Emerald" terang
+     * (latar ivory krem, teks emerald tua, aksen sage lembut).
+     * primary/onPrimary: tombol utama; sage/sagePale: aksen lembut &
+     * latar item aktif; searchBg: kolom pencarian; navBg: navigasi bawah;
+     * dark: true bila tema gelap.
+     */
     public static final class Theme {
         public final String name;
-        public final int headerDark;
-        public final int header;
-        public final int hillMid;
-        public final int hillLight;
-        public final int accent;
         public final int background;
         public final int card;
+        public final int cardStroke;
         public final int text;
         public final int textMuted;
+        public final int primary;
+        public final int onPrimary;
+        public final int sage;
+        public final int sagePale;
+        public final int searchBg;
+        public final int navBg;
+        public final boolean dark;
 
-        Theme(String name, String headerDark, String header, String hillMid,
-              String hillLight, String accent, String background, String card,
-              String text, String textMuted) {
+        Theme(String name, String background, String card, String cardStroke,
+              String text, String textMuted, String primary, String onPrimary,
+              String sage, String sagePale, String searchBg, String navBg,
+              boolean dark) {
             this.name = name;
-            this.headerDark = Color.parseColor(headerDark);
-            this.header = Color.parseColor(header);
-            this.hillMid = Color.parseColor(hillMid);
-            this.hillLight = Color.parseColor(hillLight);
-            this.accent = Color.parseColor(accent);
             this.background = Color.parseColor(background);
             this.card = Color.parseColor(card);
+            this.cardStroke = Color.parseColor(cardStroke);
             this.text = Color.parseColor(text);
             this.textMuted = Color.parseColor(textMuted);
+            this.primary = Color.parseColor(primary);
+            this.onPrimary = Color.parseColor(onPrimary);
+            this.sage = Color.parseColor(sage);
+            this.sagePale = Color.parseColor(sagePale);
+            this.searchBg = Color.parseColor(searchBg);
+            this.navBg = Color.parseColor(navBg);
+            this.dark = dark;
         }
     }
 
     public static final Theme[] THEMES = {
-            new Theme("Zamrud", "#0B3D2E", "#14532D", "#1B7A4D", "#2E9E63",
-                    "#E07840", "#F4E9D8", "#FFFDF7", "#1E2B23", "#6B7A6E"),
-            new Theme("Senja Terakota", "#4A2413", "#7A3A1E", "#B8542E", "#E07840",
-                    "#1B7A4D", "#F7E8D8", "#FFF9F1", "#33231B", "#8A6F5F"),
-            new Theme("Kabut Pagi", "#2F4440", "#47665E", "#6E9186", "#A8C3B8",
-                    "#E07840", "#EEF0E9", "#FFFFFF", "#24312C", "#71807A"),
+            // Ivory Emerald: terang ivory + emerald + sage (default).
+            new Theme("Ivory Emerald", "#F7F4EC", "#FFFFFF", "#E4DECF",
+                    "#14352A", "#7A8378", "#0E4D3A", "#FFFFFF",
+                    "#A8BFA5", "#E6EDDE", "#EEF2E7", "#FFFFFF", false),
+            // Charcoal Sage: gelap tenang, abu arang + sage.
+            new Theme("Charcoal Sage", "#22262B", "#2B3036", "#3A4048",
+                    "#F0EFE9", "#9AA0A3", "#A8BFA5", "#1E2A22",
+                    "#A8BFA5", "#333B36", "#2B3036", "#262B31", true),
+            // Sage Mist: terang kehijauan lembut.
+            new Theme("Sage Mist", "#EEF2E8", "#FBFCF7", "#DCE4D2",
+                    "#234033", "#71806F", "#2F6B4F", "#FFFFFF",
+                    "#9DB89A", "#DDE7D2", "#E4EBDA", "#FBFCF7", false),
     };
 
     private Store() {}
@@ -160,7 +201,7 @@ public final class Store {
             } catch (NumberFormatException ignored) {
             }
         }
-        return AVATAR_COLORS[(slot - 1) % AVATAR_COLORS.length];
+        return AVATAR_COLORS[0];
     }
 
     public static int avatarColorIndex(Context ctx, int slot) {
@@ -172,7 +213,7 @@ public final class Store {
             } catch (NumberFormatException ignored) {
             }
         }
-        return (slot - 1) % AVATAR_COLORS.length;
+        return 0;
     }
 
     public static void setAvatarColor(Context ctx, int slot, int index) {
@@ -196,7 +237,7 @@ public final class Store {
         Properties p = loadSettings(ctx);
         int[] idx = new int[SLOT_COUNT + 1];
         for (int i = 1; i <= SLOT_COUNT; i++) {
-            idx[i] = (i - 1) % AVATAR_COLORS.length;
+            idx[i] = 0;
             String v = p.getProperty("color_" + i);
             if (v != null) {
                 try {
@@ -256,33 +297,225 @@ public final class Store {
         return out;
     }
 
+    // ---------- favorit & grup ----------
+
+    public static boolean isFavorite(Context ctx, int slot) {
+        return "1".equals(loadSettings(ctx).getProperty("fav_" + slot));
+    }
+
+    public static void setFavorite(Context ctx, int slot, boolean fav) {
+        Properties p = loadSettings(ctx);
+        if (fav) p.setProperty("fav_" + slot, "1");
+        else p.remove("fav_" + slot);
+        saveSettings(ctx, p);
+    }
+
+    public static boolean[] allFavorites(Context ctx) {
+        Properties p = loadSettings(ctx);
+        boolean[] out = new boolean[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            out[i] = "1".equals(p.getProperty("fav_" + i));
+        }
+        return out;
+    }
+
+    /** Nama grup/label slot, atau "" bila tidak ada. */
+    public static String slotGroup(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("group_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static int groupColorIndex(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("groupColor_" + slot);
+        if (v != null) {
+            try {
+                int i = Integer.parseInt(v);
+                if (i >= 0 && i < GROUP_COLORS.length) return i;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0;
+    }
+
+    public static void setSlotGroup(Context ctx, int slot, String group, int colorIndex) {
+        Properties p = loadSettings(ctx);
+        if (group == null || group.trim().isEmpty()) {
+            p.remove("group_" + slot);
+            p.remove("groupColor_" + slot);
+        } else {
+            p.setProperty("group_" + slot, group.trim());
+            p.setProperty("groupColor_" + slot, String.valueOf(colorIndex));
+        }
+        saveSettings(ctx, p);
+    }
+
+    public static String[] allGroups(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("group_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
+    }
+
+    public static int[] allGroupColorIndexes(Context ctx) {
+        Properties p = loadSettings(ctx);
+        int[] out = new int[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("groupColor_" + i);
+            if (v != null) {
+                try {
+                    int x = Integer.parseInt(v);
+                    if (x >= 0 && x < GROUP_COLORS.length) out[i] = x;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Daftar nama grup unik yang sedang dipakai, terurut abjad. */
+    public static List<String> groupNames(Context ctx) {
+        List<String> out = new ArrayList<>();
+        for (String g : allGroups(ctx)) {
+            if (g != null && !g.isEmpty() && !out.contains(g)) out.add(g);
+        }
+        java.util.Collections.sort(out, String.CASE_INSENSITIVE_ORDER);
+        return out;
+    }
+
+    // ---------- template broadcast ----------
+
+    public static final class Template {
+        public final String name;
+        public final String message;
+        Template(String n, String m) { name = n; message = m; }
+    }
+
+    public static List<Template> templates(Context ctx) {
+        Properties p = loadSettings(ctx);
+        List<Template> out = new ArrayList<>();
+        int n = 0;
+        try {
+            n = Integer.parseInt(p.getProperty("template_count", "0"));
+        } catch (NumberFormatException ignored) {
+        }
+        for (int i = 0; i < n; i++) {
+            String name = p.getProperty("template_" + i + "_name");
+            String msg = p.getProperty("template_" + i + "_msg");
+            if (name != null && msg != null) out.add(new Template(name, msg));
+        }
+        return out;
+    }
+
+    private static void saveTemplates(Context ctx, List<Template> list) {
+        Properties p = loadSettings(ctx);
+        // Hapus template lama.
+        List<String> remove = new ArrayList<>();
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("template_")) remove.add(k);
+        }
+        for (String k : remove) p.remove(k);
+        p.setProperty("template_count", String.valueOf(list.size()));
+        for (int i = 0; i < list.size(); i++) {
+            p.setProperty("template_" + i + "_name", list.get(i).name);
+            p.setProperty("template_" + i + "_msg", list.get(i).message);
+        }
+        saveSettings(ctx, p);
+    }
+
+    public static void addTemplate(Context ctx, String name, String message) {
+        List<Template> list = templates(ctx);
+        list.add(new Template(name.trim(), message));
+        saveTemplates(ctx, list);
+    }
+
+    public static void removeTemplate(Context ctx, int index) {
+        List<Template> list = templates(ctx);
+        if (index >= 0 && index < list.size()) {
+            list.remove(index);
+            saveTemplates(ctx, list);
+        }
+    }
+
     // ---------- broadcast ----------
 
     public static final class Broadcast {
         public final long timestamp;
         public final String message;
-        Broadcast(long t, String m) { timestamp = t; message = m; }
+        /** Label target untuk ditampilkan, mis. "Semua slot", "Favorit", "Grup Kerja". */
+        public final String targetLabel;
+        /** Slot yang menjadi target (snapshot saat broadcast dibuat). */
+        public final boolean[] targets;
+        public final int targetCount;
+
+        Broadcast(long t, String m, String label, boolean[] targets) {
+            timestamp = t;
+            message = m;
+            targetLabel = label;
+            this.targets = targets;
+            int c = 0;
+            for (boolean b : targets) if (b) c++;
+            targetCount = c;
+        }
+
+        public boolean isTarget(int slot) {
+            return slot >= 1 && slot <= SLOT_COUNT && targets[slot];
+        }
     }
 
-    /** Simpan broadcast baru; mengembalikan timestamp-nya. */
-    public static long saveBroadcast(Context ctx, String message) {
+    private static boolean[] allTargets() {
+        boolean[] t = new boolean[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) t[i] = true;
+        return t;
+    }
+
+    /**
+     * Simpan broadcast baru dengan daftar slot target (snapshot).
+     * Format file: baris1 timestamp, baris2 pesan Base64,
+     * baris3 label target Base64, baris4 daftar nomor slot target (CSV).
+     * File lama 2 baris (versi 1.0.0) dibaca sebagai target semua slot.
+     */
+    public static long saveBroadcast(Context ctx, String message,
+                                     List<Integer> targetSlots, String targetLabel) {
         long ts = System.currentTimeMillis();
         String b64 = Base64.encodeToString(message.getBytes(StandardCharsets.UTF_8),
                 Base64.NO_WRAP);
-        writeText(new File(ctx.getFilesDir(), "broadcast.txt"), ts + "\n" + b64);
+        String label64 = Base64.encodeToString(
+                (targetLabel == null ? "Semua slot" : targetLabel)
+                        .getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        StringBuilder csv = new StringBuilder();
+        for (int slot : targetSlots) {
+            if (csv.length() > 0) csv.append(',');
+            csv.append(slot);
+        }
+        writeText(new File(ctx.getFilesDir(), "broadcast.txt"),
+                ts + "\n" + b64 + "\n" + label64 + "\n" + csv);
         return ts;
     }
 
     public static Broadcast currentBroadcast(Context ctx) {
         String s = readText(new File(ctx.getFilesDir(), "broadcast.txt"));
         if (s == null) return null;
-        String[] parts = s.split("\n", 2);
+        String[] parts = s.split("\n", 4);
         if (parts.length < 2) return null;
         try {
             long ts = Long.parseLong(parts[0].trim());
             String msg = new String(Base64.decode(parts[1].trim(), Base64.DEFAULT),
                     StandardCharsets.UTF_8);
-            return new Broadcast(ts, msg);
+            if (parts.length < 4) {
+                return new Broadcast(ts, msg, "Semua slot", allTargets());
+            }
+            String label = new String(Base64.decode(parts[2].trim(), Base64.DEFAULT),
+                    StandardCharsets.UTF_8);
+            boolean[] targets = new boolean[SLOT_COUNT + 1];
+            for (String tok : parts[3].trim().split(",")) {
+                if (tok.isEmpty()) continue;
+                int slot = Integer.parseInt(tok.trim());
+                if (slot >= 1 && slot <= SLOT_COUNT) targets[slot] = true;
+            }
+            return new Broadcast(ts, msg, label, targets);
         } catch (Exception e) {
             return null;
         }
@@ -304,5 +537,136 @@ public final class Store {
         } catch (NumberFormatException ignored) {
         }
         return null;
+    }
+
+    // ---------- backup pengaturan (JSON) ----------
+
+    /** Ekspor pengaturan ke JSON. Sesi login TIDAK ikut (tetap di data WebView slot). */
+    public static String exportSettingsJson(Context ctx) throws Exception {
+        Properties p = loadSettings(ctx);
+        JSONObject root = new JSONObject();
+        root.put("app", "Bukit Manager");
+        root.put("backupVersion", 1);
+        root.put("exportedAt", System.currentTimeMillis());
+        root.put("theme", themeIndex(ctx));
+        JSONArray slots = new JSONArray();
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            JSONObject o = new JSONObject();
+            o.put("slot", i);
+            String name = p.getProperty("name_" + i);
+            if (name != null) o.put("name", name);
+            String color = p.getProperty("color_" + i);
+            if (color != null) o.put("color", Integer.parseInt(color));
+            if ("1".equals(p.getProperty("fav_" + i))) o.put("favorite", true);
+            String group = p.getProperty("group_" + i);
+            if (group != null && !group.isEmpty()) {
+                o.put("group", group);
+                o.put("groupColor", groupColorIndex(ctx, i));
+            }
+            if (o.length() > 1) slots.put(o);
+        }
+        root.put("slots", slots);
+        JSONArray tpls = new JSONArray();
+        for (Template t : templates(ctx)) {
+            JSONObject o = new JSONObject();
+            o.put("name", t.name);
+            o.put("message", t.message);
+            tpls.put(o);
+        }
+        root.put("templates", tpls);
+        return root.toString(2);
+    }
+
+    /** Validasi ringan sebelum impor menimpa pengaturan. */
+    public static boolean isValidBackup(String json) {
+        try {
+            JSONObject root = new JSONObject(json);
+            return "Bukit Manager".equals(root.optString("app"))
+                    && root.has("slots");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Impor pengaturan dari JSON backup (menimpa nama/warna/favorit/grup/template/tema). */
+    public static void importSettingsJson(Context ctx, String json) throws Exception {
+        JSONObject root = new JSONObject(json);
+        if (!"Bukit Manager".equals(root.optString("app")) || !root.has("slots")) {
+            throw new IllegalArgumentException("Format backup tidak dikenali");
+        }
+        Properties p = loadSettings(ctx);
+        // Bersihkan kunci yang akan ditimpa.
+        List<String> remove = new ArrayList<>();
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("name_") || k.startsWith("color_") || k.startsWith("fav_")
+                    || k.startsWith("group_") || k.startsWith("groupColor_")
+                    || k.startsWith("template_") || k.equals("theme")) {
+                remove.add(k);
+            }
+        }
+        for (String k : remove) p.remove(k);
+        int theme = root.optInt("theme", 0);
+        if (theme >= 0 && theme < THEMES.length) {
+            p.setProperty("theme", String.valueOf(theme));
+        }
+        JSONArray slots = root.optJSONArray("slots");
+        if (slots != null) {
+            for (int i = 0; i < slots.length(); i++) {
+                JSONObject o = slots.optJSONObject(i);
+                if (o == null) continue;
+                int slot = o.optInt("slot", 0);
+                if (slot < 1 || slot > SLOT_COUNT) continue;
+                String name = o.optString("name", "");
+                if (!name.isEmpty()) p.setProperty("name_" + slot, name);
+                if (o.has("color")) {
+                    int c = o.optInt("color", 0);
+                    if (c >= 0 && c < AVATAR_COLORS.length) {
+                        p.setProperty("color_" + slot, String.valueOf(c));
+                    }
+                }
+                if (o.optBoolean("favorite", false)) {
+                    p.setProperty("fav_" + slot, "1");
+                }
+                String group = o.optString("group", "");
+                if (!group.isEmpty()) {
+                    p.setProperty("group_" + slot, group);
+                    int gc = o.optInt("groupColor", 0);
+                    if (gc >= 0 && gc < GROUP_COLORS.length) {
+                        p.setProperty("groupColor_" + slot, String.valueOf(gc));
+                    }
+                }
+            }
+        }
+        JSONArray tpls = root.optJSONArray("templates");
+        List<Template> list = new ArrayList<>();
+        if (tpls != null) {
+            for (int i = 0; i < tpls.length(); i++) {
+                JSONObject o = tpls.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "");
+                String msg = o.optString("message", "");
+                if (!name.isEmpty() && !msg.isEmpty()) list.add(new Template(name, msg));
+            }
+        }
+        p.setProperty("template_count", String.valueOf(list.size()));
+        for (int i = 0; i < list.size(); i++) {
+            p.setProperty("template_" + i + "_name", list.get(i).name);
+            p.setProperty("template_" + i + "_msg", list.get(i).message);
+        }
+        saveSettings(ctx, p);
+    }
+
+    // ---------- cek update ----------
+
+    public static long lastUpdateCheck(Context ctx) {
+        String v = loadSettings(ctx).getProperty("last_update_check");
+        if (v == null) return 0;
+        try { return Long.parseLong(v); } catch (NumberFormatException e) { return 0; }
+    }
+
+    public static void markUpdateCheck(Context ctx) {
+        Properties p = loadSettings(ctx);
+        p.setProperty("last_update_check", String.valueOf(System.currentTimeMillis()));
+        saveSettings(ctx, p);
     }
 }

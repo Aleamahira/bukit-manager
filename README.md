@@ -1,8 +1,8 @@
 # Bukit Manager
 
 Semua akun Muse dalam satu tempat — **200 slot akun**, masing-masing dengan
-sesi loginnya sendiri, dalam satu aplikasi Android bertema perbukitan
-(hijau zamrud, krem pasir, oranye terakota).
+sesi loginnya sendiri, dalam satu aplikasi Android dengan desain terang
+ivory emerald yang tenang dan profesional.
 
 Setiap slot membuka [muse.ai](https://muse.ai) di WebView dengan
 direktori data terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`),
@@ -13,47 +13,68 @@ disiapkan oleh pengguna sendiri.
 
 - **200 slot akun terpisah** — tiap slot login akun Muse yang berbeda,
   sesinya tersimpan sendiri-sendiri.
-- **Dashboard** — header bukit berlapis, daftar slot beradapter (ringan untuk
-  200 slot), kolom pencarian nama/nomor slot, status terakhir dibuka,
-  avatar inisial berwarna per slot.
-- **Broadcast** — kirim satu pesan ke semua slot. Slot yang sedang terbuka
-  menerimanya saat itu juga; slot lain menerimanya saat dibuka. Kalau kotak
-  chat tidak ditemukan (mis. belum login), pesan disalin ke clipboard agar
-  tinggal ditempel (paste) manual.
-- **Monitor** — ringkasan slot yang pernah dibuka dan status broadcast
-  terakhir (terkirim / tersalin / pending) untuk ke-200 slot.
-- **Pengaturan** — 3 tema warna (Zamrud, Senja Terakota, Kabut Pagi),
-  edit nama & warna avatar per slot (tekan lama kartu slot), info versi.
+- **Dashboard ivory emerald** — logo monogram B + bukit, kartu ringkasan
+  slot terpakai, pencarian nama/nomor/grup, daftar slot beradapter
+  (ringan untuk 200 slot), status terakhir dibuka.
+- **Favorit & filter** — tandai slot favorit (bintang di kartu), saring
+  daftar: Semua / Favorit / Terakhir dibuka / Belum dibuka / grup tertentu.
+  Filter bekerja bersama pencarian.
+- **Grup/label akun** — beri label teks bebas per slot (mis. Kerja,
+  Pribadi, Klien A) dengan pilihan warna label; tampil sebagai chip di
+  kartu slot dan bisa dipakai untuk filter serta target broadcast.
+- **Broadcast lebih pintar** — kirim satu pesan ke **semua slot, favorit
+  saja, atau grup tertentu**. Simpan pesan yang sering dipakai sebagai
+  **template** bernama. Slot target yang sedang terbuka menerimanya saat
+  itu juga; slot target lain menerimanya saat dibuka. Slot di luar target
+  tidak menerima apa pun. Kalau kotak chat tidak ditemukan (mis. belum
+  login), pesan disalin ke clipboard agar tinggal ditempel manual.
+- **Monitor** — ringkasan slot yang pernah dibuka, jumlah favorit, dan
+  status broadcast terakhir terhadap total targetnya
+  (terkirim / tersalin / pending) untuk ke-200 slot.
+- **Backup pengaturan** — ekspor/impor nama slot, warna avatar, favorit,
+  grup, template broadcast, dan tema ke file JSON lewat pemilih file
+  Android. **Sesi login tidak ikut terbackup** dan tidak terpengaruh impor.
+- **Cek update** — aplikasi mengecek versi terbaru di GitHub Releases
+  maksimal sekali sehari (atau manual di Pengaturan) dan menawarkan
+  unduhan APK bila ada versi lebih baru. Tanpa tracking lain.
+- **Pengaturan** — 3 tema warna tenang (Ivory Emerald, Charcoal Sage,
+  Sage Mist), backup, cek update, edit nama/warna/favorit/grup per slot
+  (tekan lama kartu slot), info versi.
 - **Di dalam slot** — top bar ringkas, floating dock (Dashboard / Broadcast /
   Muat Ulang), menu hapus data slot itu saja (logout tanpa mengganggu slot
   lain), dukungan upload file, tombol Back menavigasi riwayat WebView dulu.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.0.0.apk`.
+1. Unduh `BukitManager-1.1.0.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
-   uninstall — agar sesi login semua slot tetap tersimpan.
+   uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
+   favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.0.0:
+SHA-256 APK rilis 1.1.0:
 
 ```
-ae1323f8a1ceb794f26c2cc7fc8f9c7f8b541b1e851dd92ac5e9674a104d2071
+0a1c07d4419995717c329eb43e8a20d7d0916e489ad0d85eafd2234c03cfd3ee
 ```
 
 ## Cara Pakai
 
 1. Di halaman **Akun**, buka sebuah slot lalu login akun Muse di halaman
    yang muncul. Sesi tersimpan di slot itu.
-2. Ulangi untuk akun lain di slot yang berbeda. Gunakan kolom pencarian
-   untuk melompat ke slot tertentu (ketik nama atau nomor, mis. `150`).
-3. Tekan lama kartu slot (atau tombol ✎) untuk mengganti nama dan warna
-   avatar slot tersebut.
-4. Tombol **Broadcast** di dashboard (atau di floating dock dalam slot)
-   mengirim satu pesan ke semua slot.
+2. Ulangi untuk akun lain di slot yang berbeda. Gunakan pencarian dan
+   chip filter untuk melompat ke slot tertentu.
+3. Ketuk bintang di kartu untuk favorit; tekan lama kartu untuk mengganti
+   nama, warna avatar, favorit, dan grup/label slot tersebut.
+4. Tombol **Broadcast** mengirim satu pesan ke target pilihan (semua /
+   favorit / grup). Gunakan **Template…** untuk memakai pesan tersimpan,
+   atau "Simpan sebagai template" untuk menyimpan pesan baru.
 5. Halaman **Monitor** menunjukkan status tiap slot dan broadcast terakhir.
-6. Untuk logout satu akun: buka slotnya → menu ⋮ → "Hapus data slot ini".
+6. Di **Pengaturan**, ekspor backup JSON sebelum ganti HP atau untuk
+   berjaga-jaga; impor untuk memulihkan pengaturan. Sesi login tidak
+   termasuk dalam backup.
+7. Untuk logout satu akun: buka slotnya → menu ⋮ → "Hapus data slot ini".
 
 ## Keterbatasan (jujur)
 
@@ -61,14 +82,18 @@ ae1323f8a1ceb794f26c2cc7fc8f9c7f8b541b1e851dd92ac5e9674a104d2071
   **aktif bersamaan dibatasi RAM HP**. Android akan menutup proses slot di
   latar bila memori penuh; membuka slot lagi memulihkan sesinya karena
   datanya tersimpan di penyimpanan.
-- Broadcast instan hanya sampai ke slot yang prosesnya sedang berjalan.
-  Slot lain menerima broadcast saat dibuka, setelah halaman termuat.
+- Broadcast instan hanya sampai ke slot target yang prosesnya sedang
+  berjalan. Slot target lain menerima broadcast saat dibuka, setelah
+  halaman termuat.
 - Pengiriman broadcast ke halaman muse.ai bersifat *best-effort*: aplikasi
   mencari kotak input chat dan tombol kirim di halaman. Jika UI muse.ai
   berubah atau slot belum login, pesan disalin ke clipboard untuk ditempel
   manual, dan statusnya tercatat di Monitor sebagai "tersalin".
-- Aplikasi ini hanya membuka muse.ai di dalam slot; tidak ada server
-  perantara dan tidak ada data yang dikirim ke pihak lain selain muse.ai.
+- Backup hanya mencakup pengaturan aplikasi, **bukan sesi login**. Pindah
+  HP tetap memerlukan login ulang di tiap slot.
+- Aplikasi membuka muse.ai di dalam slot dan mengecek update ke
+  api.github.com; tidak ada server perantara dan tidak ada data yang
+  dikirim ke pihak lain selain muse.ai dan GitHub (cek versi).
 
 ## Cara Build dari Source
 
@@ -91,7 +116,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.0.0.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.1.0.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -103,11 +128,12 @@ environment `OUTPUT`).
 Struktur source:
 
 ```
-src/com/bukit/manager/   kode Java (dashboard, slot, broadcast, monitor)
+src/com/bukit/manager/   kode Java (dashboard, slot, broadcast, monitor, update)
 res/                     resource Android + ikon semua densitas
 gen_slots.py             generate AndroidManifest + 200 SlotNActivity ke build/
-make_icons.py            generate ikon bukit berlapis + matahari
+make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
 ```
 
-Package: `com.bukit.manager` • versionName 1.0.0 • minSdk 28 • targetSdk 34.
+Package: `com.bukit.manager` • versionName 1.1.0 • versionCode 2 •
+minSdk 28 • targetSdk 34.

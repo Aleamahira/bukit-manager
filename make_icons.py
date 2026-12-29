@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""Generate ikon Bukit Manager: bukit berlapis hijau + matahari terakota di atas krem pasir.
+"""Generate logo & ikon Bukit Manager — desain terang ivory yang tenang.
 
-Menghasilkan PNG legacy (ic_launcher.png) dan foreground adaptive icon
-(ic_launcher_foreground.png, transparan) untuk semua densitas.
-Butuh Pillow (pip install pillow).
+Logo: monogram B garis emerald yang menyatu dengan dua kurva bukit dan
+matahari lingkaran solid, di atas latar ivory krem. Profesional dan
+elegan, tanpa emas mencolok/glow.
+
+Menghasilkan:
+- res/mipmap-*/ic_launcher.png + ic_launcher_round.png (legacy, latar ivory)
+- res/mipmap-*/ic_launcher_foreground.png (adaptive, transparan, area aman)
+- res/drawable-nodpi/logo_header.png (logo transparan header dashboard)
+- ../logo-bukit-manager.png (presentasi 1024x1024, latar ivory)
+
+Digambar vektor dengan supersampling 4x. Butuh Pillow (pip install pillow).
 """
 import math
 import os
@@ -11,13 +19,11 @@ import os
 from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-CREAM = (244, 233, 216, 255)
-SUN = (224, 120, 64, 255)
-HILL_LIGHT = (46, 158, 99, 255)
-HILL_MID = (27, 122, 77, 255)
-HILL_DARK = (11, 61, 46, 255)
 
-# densitas: (folder, ukuran legacy 48dp, ukuran foreground 108dp)
+IVORY = (247, 244, 236)
+EMERALD = (14, 77, 58)
+SAGE = (140, 168, 138)
+
 DENSITIES = [
     ("mipmap-mdpi", 48, 108),
     ("mipmap-hdpi", 72, 162),
@@ -27,31 +33,80 @@ DENSITIES = [
 ]
 
 
-def hill_points(size, base_y, amp, phase):
-    """Titik poligon bukit bergelombang dari kiri ke kanan lalu turun ke bawah."""
-    pts = [(0, size), (0, base_y)]
-    steps = 64
+def cubic(p0, p1, p2, p3, steps=60):
+    pts = []
     for i in range(steps + 1):
-        x = size * i / steps
-        y = base_y - amp * (0.5 + 0.5 * math.sin(phase + i / steps * math.pi * 2.2))
+        t = i / steps
+        u = 1 - t
+        x = u**3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t**3 * p3[0]
+        y = u**3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t**3 * p3[1]
         pts.append((x, y))
-    pts.append((size, size))
     return pts
 
 
-def draw_scene(size, background):
-    """Gambar adegan bukit pada kanvas size x size (supersampled 4x)."""
-    ss = 4
+def wave(x0, x1, y_base, amp, phase, steps=90):
+    pts = []
+    for i in range(steps + 1):
+        t = i / steps
+        x = x0 + (x1 - x0) * t
+        y = y_base - amp * math.sin(phase + t * math.pi * 1.85)
+        pts.append((x, y))
+    return pts
+
+
+def draw_logo(size, with_background=True, scale=1.0):
+    """Logo di kanvas persegi; scale<1 mengecilkan emblem (area aman ikon)."""
+    ss = 6
     s = size * ss
-    img = Image.new("RGBA", (s, s), background)
+    img = Image.new("RGBA", (s, s), IVORY + (255,) if with_background else (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    # Matahari terakota kanan atas.
-    cx, cy, r = s * 0.70, s * 0.30, s * 0.15
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=SUN)
-    # Tiga lapis bukit.
-    d.polygon(hill_points(s, s * 0.66, s * 0.16, 0.4), fill=HILL_LIGHT)
-    d.polygon(hill_points(s, s * 0.78, s * 0.15, 2.2), fill=HILL_MID)
-    d.polygon(hill_points(s, s * 0.90, s * 0.13, 4.0), fill=HILL_DARK)
+
+    # Ruang emblem terpusat; koordinat ternormalisasi 0..1 di dalam kotak emblem.
+    box = s * scale
+    ox = (s - box) / 2
+    oy = (s - box) / 2
+
+    def P(x, y):
+        return (ox + x * box, oy + y * box)
+
+    def line(pts, color, width_frac=0.021):
+        d.line([P(x, y) for x, y in pts], fill=color + (255,),
+               width=max(2, int(width_frac * box)), joint="curve")
+
+    def dot(x, y, r_frac, color):
+        cx, cy = P(x, y)
+        r = r_frac * box
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color + (255,))
+
+    # --- Monogram B ---
+    stem_x, top, mid, bottom = 0.345, 0.205, 0.445, 0.685
+    # Batang vertikal dengan sedikit lengkung di kaki (menyatu ke bukit).
+    line([(stem_x, top), (stem_x, bottom - 0.05)]
+         + cubic((stem_x, bottom - 0.05), (stem_x, bottom + 0.015),
+                 (stem_x + 0.045, bottom + 0.02), (stem_x + 0.085, bottom - 0.01)),
+         EMERALD)
+    # Serif atas kecil.
+    line([(stem_x - 0.035, top), (stem_x + 0.055, top)], EMERALD)
+    # Mangkuk atas B.
+    line([(stem_x, top + 0.012), (0.455, top + 0.012)]
+         + cubic((0.455, top + 0.012), (0.575, top + 0.02),
+                 (0.585, mid - 0.045), (0.475, mid - 0.012))
+         + [(stem_x, mid - 0.012)], EMERALD)
+    # Mangkuk bawah B (lebih besar, membuka ke kurva bukit).
+    line([(stem_x, mid + 0.012), (0.485, mid + 0.012)]
+         + cubic((0.485, mid + 0.012), (0.625, mid + 0.03),
+                 (0.645, bottom - 0.06), (0.52, bottom - 0.015))
+         + cubic((0.52, bottom - 0.015), (0.465, bottom + 0.005),
+                 (0.42, bottom + 0.005), (stem_x + 0.085, bottom - 0.01)),
+         EMERALD)
+
+    # --- Matahari solid ---
+    dot(0.685, 0.335, 0.047, EMERALD)
+
+    # --- Dua kurva bukit ---
+    line(wave(0.175, 0.845, 0.735, 0.052, 0.15), EMERALD)
+    line(wave(0.225, 0.795, 0.800, 0.042, 2.55), SAGE, width_frac=0.018)
+
     return img.resize((size, size), Image.LANCZOS)
 
 
@@ -59,17 +114,21 @@ def main():
     for folder, legacy, fg in DENSITIES:
         out_dir = os.path.join(ROOT, "res", folder)
         os.makedirs(out_dir, exist_ok=True)
-        # Legacy: latar krem penuh.
-        draw_scene(legacy, CREAM).save(os.path.join(out_dir, "ic_launcher.png"))
-        draw_scene(legacy, CREAM).save(os.path.join(out_dir, "ic_launcher_round.png"))
-        # Adaptive foreground: transparan, adegan di area aman tengah (~66%).
-        canvas = Image.new("RGBA", (fg, fg), (0, 0, 0, 0))
-        inner = int(fg * 0.72)
-        scene = draw_scene(inner, (0, 0, 0, 0))
-        offset = (fg - inner) // 2
-        canvas.paste(scene, (offset, offset), scene)
-        canvas.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+        icon = draw_logo(legacy, with_background=True, scale=0.94)
+        icon.save(os.path.join(out_dir, "ic_launcher.png"))
+        icon.save(os.path.join(out_dir, "ic_launcher_round.png"))
+        # Foreground adaptive: emblem di area aman tengah (~66% dari 108dp).
+        draw_logo(fg, with_background=False, scale=0.66).save(
+            os.path.join(out_dir, "ic_launcher_foreground.png"))
         print(folder, "ok")
+    header_dir = os.path.join(ROOT, "res", "drawable-nodpi")
+    os.makedirs(header_dir, exist_ok=True)
+    draw_logo(512, with_background=False, scale=0.98).save(
+        os.path.join(header_dir, "logo_header.png"))
+    print("logo_header ok")
+    draw_logo(1024, with_background=True, scale=0.88).save(
+        os.path.join(ROOT, "..", "logo-bukit-manager.png"))
+    print("logo presentasi ok")
 
 
 if __name__ == "__main__":
