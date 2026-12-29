@@ -780,7 +780,9 @@ public class MainActivity extends Activity {
                         + "mengganti nama Muse, warna avatar, favorit, "
                         + "dan grup/label (mis. Kerja, Pribadi, Klien A). Filter di halaman "
                         + "Akun bisa menyaring Semua, Favorit, Terakhir dibuka, Belum dibuka, "
-                        + "atau grup tertentu. Di dalam slot ada menu untuk menghapus data "
+                        + "atau grup tertentu. Di dalam slot, ketuk tombol kecil \u22EF di tepi "
+                        + "kanan untuk menu Dashboard/Broadcast/Muat Ulang (bisa digeser "
+                        + "vertikal), dan menu \u22EE di atas untuk menghapus data "
                         + "slot itu saja (logout) tanpa mengganggu slot lain."));
 
         page.addView(sectionTitle("Cara Pakai"));

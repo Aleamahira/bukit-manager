@@ -178,6 +178,24 @@ public final class Store {
         }
     }
 
+    // ---------- posisi tombol menu melayang di dalam slot ----------
+
+    /** Geser vertikal (dp) tombol menu slot dari tengah layar; 0 = tengah. */
+    public static int dockOffsetDp(Context ctx) {
+        String v = readText(new File(stateDir(ctx), "dock_y.txt"));
+        if (v != null) {
+            try {
+                return Integer.parseInt(v.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0;
+    }
+
+    public static void setDockOffsetDp(Context ctx, int offsetDp) {
+        writeText(new File(stateDir(ctx), "dock_y.txt"), String.valueOf(offsetDp));
+    }
+
     // ---------- nama & warna slot ----------
 
     public static String slotName(Context ctx, int slot) {

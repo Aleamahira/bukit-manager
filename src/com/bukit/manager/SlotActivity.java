@@ -12,7 +12,12 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
@@ -48,6 +53,19 @@ public abstract class SlotActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private boolean pageLoaded = false;
     private int broadcastRetries = 0;
+
+    // Tombol menu melayang kecil + panelnya (tidak tampil terus-menerus).
+    private FrameLayout rootView;
+    private Button dockFab;
+    private LinearLayout dockPanel;
+    private View dockScrim;
+    private boolean dockOpen = false;
+    private boolean keyboardVisible = false;
+    private float dockOffsetPx = 0f;
+    private int maxRootHeight = 0;
+    private int lastRootWidth = 0;
+    private final Handler dockHandler = new Handler(Looper.getMainLooper());
+    private final Runnable dockAutoClose = this::closeDock;
 
     private final BroadcastReceiver broadcastReceiver = new BroadcastReceiver() {
         @Override
@@ -105,14 +123,15 @@ public abstract class SlotActivity extends Activity {
         tp.leftMargin = Ui.dp(this, 10);
         topBar.addView(titles, tp);
 
-        Button reload = Ui.pillButton(this, "⟳", theme.sagePale, theme.dark ? theme.text : theme.primary);
+        Button reload = iconButton(theme, "⟳", "Muat ulang");
         reload.setOnClickListener(v -> webView.reload());
-        topBar.addView(reload);
+        topBar.addView(reload, new LinearLayout.LayoutParams(
+                Ui.dp(this, 40), Ui.dp(this, 40)));
 
-        Button menu = Ui.pillButton(this, "⋮", theme.sagePale, theme.dark ? theme.text : theme.primary);
+        Button menu = iconButton(theme, "⋮", "Menu slot");
         menu.setOnClickListener(v -> showMenu());
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.dp(this, 40), Ui.dp(this, 40));
         mp.leftMargin = Ui.dp(this, 6);
         topBar.addView(menu, mp);
 
@@ -131,35 +150,9 @@ public abstract class SlotActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(column);
 
-        // Floating dock kecil di kanan bawah.
-        LinearLayout dock = new LinearLayout(this);
-        dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 24, this));
-        dock.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-        dock.setElevation(Ui.dp(this, 5));
-
-        Button dash = Ui.pillButton(this, "⌂ Dashboard", Color.TRANSPARENT, theme.text);
-        dash.setOnClickListener(v -> goDashboard());
-        dock.addView(dash);
-        Button bc = Ui.pillButton(this, "Broadcast", theme.primary, theme.onPrimary);
-        bc.setOnClickListener(v -> Ui.showBroadcastDialog(this, null));
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = Ui.dp(this, 6);
-        dock.addView(bc, bp);
-        Button rl = Ui.pillButton(this, "⟳ Muat Ulang", Color.TRANSPARENT, theme.text);
-        rl.setOnClickListener(v -> webView.reload());
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = Ui.dp(this, 6);
-        dock.addView(rl, rp);
-
-        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dockLp.gravity = Gravity.BOTTOM | Gravity.END;
-        dockLp.rightMargin = Ui.dp(this, 14);
-        dockLp.bottomMargin = Ui.dp(this, 18);
-        root.addView(dock, dockLp);
+        rootView = root;
+        buildDock(root, theme);
+        watchKeyboard(root);
 
         setContentView(root);
 
@@ -176,6 +169,219 @@ public abstract class SlotActivity extends Activity {
         } else {
             webView.restoreState(savedInstanceState);
         }
+    }
+
+
+    /** Tombol ikon kompak persegi membulat untuk top bar. */
+    private Button iconButton(Store.Theme theme, String glyph, String description) {
+        Button b = new Button(this);
+        b.setText(glyph);
+        b.setTextColor(theme.dark ? theme.text : theme.primary);
+        b.setTextSize(17);
+        b.setAllCaps(false);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setStateListAnimator(null);
+        b.setContentDescription(description);
+        b.setBackground(Ui.roundedStroke(theme.sagePale, theme.cardStroke, 1, 12, this));
+        return b;
+    }
+
+    /**
+     * Menu slot yang tidak mengganggu: hanya tombol lingkaran kecil 48dp di
+     * tepi kanan (bisa digeser vertikal, posisinya diingat). Panel
+     * Dashboard/Broadcast/Muat Ulang hanya muncul saat tombol diketuk, lalu
+     * tertutup lagi saat diketuk ulang, diketuk di luar panel, setelah aksi
+     * dipilih, atau otomatis setelah 4 detik. Saat keyboard terbuka tombol
+     * dan panel disembunyikan agar tidak menutupi kotak chat Muse.
+     */
+    private void buildDock(FrameLayout root, Store.Theme theme) {
+        dockOffsetPx = Ui.dp(this, Store.dockOffsetDp(this));
+
+        // Lapisan transparan penangkap ketukan di luar panel (hanya saat panel terbuka).
+        dockScrim = new View(this);
+        dockScrim.setVisibility(View.GONE);
+        dockScrim.setOnClickListener(v -> closeDock());
+        root.addView(dockScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Panel aksi, awalnya tersembunyi.
+        dockPanel = new LinearLayout(this);
+        dockPanel.setOrientation(LinearLayout.VERTICAL);
+        dockPanel.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20, this));
+        dockPanel.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        dockPanel.setElevation(Ui.dp(this, 6));
+        dockPanel.setVisibility(View.GONE);
+
+        Button dash = Ui.pillButton(this, "⌂  Dashboard", Color.TRANSPARENT, theme.text);
+        dash.setGravity(Gravity.CENTER);
+        dash.setOnClickListener(v -> { closeDock(); goDashboard(); });
+        dockPanel.addView(dash, dockButtonParams(0));
+        Button bc = Ui.pillButton(this, "Broadcast", theme.primary, theme.onPrimary);
+        bc.setGravity(Gravity.CENTER);
+        bc.setOnClickListener(v -> { closeDock(); Ui.showBroadcastDialog(this, null); });
+        dockPanel.addView(bc, dockButtonParams(6));
+        Button rl = Ui.pillButton(this, "⟳  Muat Ulang", Color.TRANSPARENT, theme.text);
+        rl.setGravity(Gravity.CENTER);
+        rl.setOnClickListener(v -> { closeDock(); webView.reload(); });
+        dockPanel.addView(rl, dockButtonParams(6));
+
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+                Ui.dp(this, 176), ViewGroup.LayoutParams.WRAP_CONTENT);
+        panelLp.gravity = Gravity.CENTER_VERTICAL | Gravity.END;
+        panelLp.rightMargin = Ui.dp(this, 68);
+        root.addView(dockPanel, panelLp);
+
+        // Tombol melayang kecil, satu-satunya yang selalu terlihat.
+        dockFab = new Button(this);
+        dockFab.setText("⋯");
+        dockFab.setTextColor(theme.onPrimary);
+        dockFab.setTextSize(20);
+        dockFab.setAllCaps(false);
+        dockFab.setPadding(0, 0, 0, Ui.dp(this, 4));
+        dockFab.setMinWidth(0);
+        dockFab.setMinimumWidth(0);
+        dockFab.setMinHeight(0);
+        dockFab.setMinimumHeight(0);
+        dockFab.setStateListAnimator(null);
+        dockFab.setContentDescription("Menu slot: Dashboard, Broadcast, Muat Ulang");
+        dockFab.setBackground(Ui.circle(theme.primary));
+        dockFab.setAlpha(0.88f);
+        dockFab.setElevation(Ui.dp(this, 6));
+
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
+                Ui.dp(this, 48), Ui.dp(this, 48));
+        fabLp.gravity = Gravity.CENTER_VERTICAL | Gravity.END;
+        fabLp.rightMargin = Ui.dp(this, 10);
+        root.addView(dockFab, fabLp);
+
+        // Ketuk = buka/tutup panel; geser vertikal = pindah posisi (diingat).
+        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        dockFab.setOnTouchListener(new View.OnTouchListener() {
+            private float downY;
+            private float startOffset;
+            private boolean dragging;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downY = e.getRawY();
+                        startOffset = dockOffsetPx;
+                        dragging = false;
+                        dockFab.setAlpha(1f);
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dy = e.getRawY() - downY;
+                        if (!dragging && Math.abs(dy) > touchSlop) dragging = true;
+                        if (dragging) {
+                            dockOffsetPx = clampDockOffset(startOffset + dy);
+                            applyDockPosition();
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                        dockFab.setAlpha(0.88f);
+                        if (dragging) {
+                            Store.setDockOffsetDp(SlotActivity.this,
+                                    Math.round(dockOffsetPx
+                                            / getResources().getDisplayMetrics().density));
+                        } else {
+                            toggleDock();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        dockFab.setAlpha(0.88f);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+
+        root.post(this::applyDockPosition);
+    }
+
+    private LinearLayout.LayoutParams dockButtonParams(int topMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, topMarginDp);
+        return lp;
+    }
+
+    /** Batasi geseran tombol agar tetap di dalam layar (jauh dari top bar & bawah). */
+    private float clampDockOffset(float offset) {
+        if (rootView == null || rootView.getHeight() == 0) return offset;
+        float limit = Math.max(0, rootView.getHeight() / 2f - Ui.dp(this, 96));
+        return Math.max(-limit, Math.min(limit, offset));
+    }
+
+    private void applyDockPosition() {
+        dockOffsetPx = clampDockOffset(dockOffsetPx);
+        if (dockFab != null) dockFab.setTranslationY(dockOffsetPx);
+        if (dockPanel != null) {
+            // Panel mengikuti tombol, tapi dijaga tidak keluar layar.
+            float panelLimit = dockOffsetPx;
+            if (rootView != null && rootView.getHeight() > 0) {
+                float limit = Math.max(0, rootView.getHeight() / 2f - Ui.dp(this, 120));
+                panelLimit = Math.max(-limit, Math.min(limit, dockOffsetPx));
+            }
+            dockPanel.setTranslationY(panelLimit);
+        }
+    }
+
+    private void toggleDock() {
+        if (dockOpen) closeDock(); else openDock();
+    }
+
+    private void openDock() {
+        if (keyboardVisible) return;
+        dockOpen = true;
+        applyDockPosition();
+        dockScrim.setVisibility(View.VISIBLE);
+        dockPanel.setVisibility(View.VISIBLE);
+        dockHandler.removeCallbacks(dockAutoClose);
+        dockHandler.postDelayed(dockAutoClose, 4000);
+    }
+
+    private void closeDock() {
+        dockOpen = false;
+        dockHandler.removeCallbacks(dockAutoClose);
+        if (dockPanel != null) dockPanel.setVisibility(View.GONE);
+        if (dockScrim != null) dockScrim.setVisibility(View.GONE);
+    }
+
+    /**
+     * Deteksi keyboard: manifest memakai adjustResize, jadi tinggi root
+     * menyusut banyak saat keyboard terbuka. Bandingkan dengan tinggi
+     * maksimum yang pernah terlihat (reset saat lebar berubah/rotasi).
+     */
+    private void watchKeyboard(FrameLayout root) {
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            int w = root.getWidth();
+            int h = root.getHeight();
+            if (w == 0 || h == 0) return;
+            if (w != lastRootWidth) {
+                lastRootWidth = w;
+                maxRootHeight = h;
+            }
+            if (h > maxRootHeight) maxRootHeight = h;
+            boolean kb = maxRootHeight - h > Ui.dp(this, 120)
+                    && h < maxRootHeight * 0.85f;
+            if (kb != keyboardVisible) {
+                keyboardVisible = kb;
+                if (kb) {
+                    closeDock();
+                    if (dockFab != null) dockFab.setVisibility(View.GONE);
+                } else {
+                    if (dockFab != null) dockFab.setVisibility(View.VISIBLE);
+                    applyDockPosition();
+                }
+            }
+        });
     }
 
     private void setupWebView() {
@@ -435,7 +641,9 @@ public abstract class SlotActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
+        if (dockOpen) {
+            closeDock();
+        } else if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
             super.onBackPressed();
@@ -450,6 +658,7 @@ public abstract class SlotActivity extends Activity {
 
     @Override
     protected void onPause() {
+        closeDock();
         super.onPause();
         CookieManager.getInstance().flush();
         if (webView != null) webView.onPause();
@@ -464,6 +673,7 @@ public abstract class SlotActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        dockHandler.removeCallbacks(dockAutoClose);
         try {
             unregisterReceiver(broadcastReceiver);
         } catch (Exception ignored) {

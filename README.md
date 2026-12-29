@@ -40,9 +40,25 @@ disiapkan oleh pengguna sendiri.
 - **Pengaturan** — 3 tema warna tenang (Ivory Emerald, Charcoal Sage,
   Sage Mist), backup, cek update, edit nama/warna/favorit/grup per slot
   (tombol ✎ Edit di kartu slot), info versi.
-- **Di dalam slot** — top bar ringkas, floating dock (Dashboard / Broadcast /
-  Muat Ulang), menu hapus data slot itu saja (logout tanpa mengganggu slot
-  lain), dukungan upload file, tombol Back menavigasi riwayat WebView dulu.
+- **Di dalam slot** — top bar ringkas dengan tombol ikon kompak, tombol
+  menu melayang kecil **⋯** di tepi kanan (ketuk untuk membuka panel
+  Dashboard / Broadcast / Muat Ulang; panel tertutup lagi saat diketuk
+  ulang, diketuk di luar, setelah aksi dipilih, atau otomatis 4 detik;
+  tombol bisa digeser vertikal dan posisinya diingat; saat keyboard
+  terbuka tombol disembunyikan agar tidak menutupi kotak chat), menu hapus
+  data slot itu saja (logout tanpa mengganggu slot lain), dukungan upload
+  file, tombol Back menavigasi riwayat WebView dulu.
+
+## Perbaikan 1.1.2
+
+- Panel menu di dalam slot tidak lagi tampil terus-menerus menutupi kotak
+  chat. Sekarang hanya ada tombol melayang kecil **⋯** di tepi kanan:
+  ketuk untuk membuka panel Dashboard / Broadcast / Muat Ulang, ketuk lagi
+  (atau ketuk di luar panel) untuk menutupnya; panel juga tertutup
+  otomatis setelah 4 detik dan setelah aksi dipilih. Tombol bisa digeser
+  vertikal di tepi kanan dan posisinya diingat. Saat keyboard layar
+  terbuka, tombol disembunyikan agar kotak chat dan tombol kirim Muse
+  tidak tertutup. Tombol reload/menu di top bar slot dibuat kompak.
 
 ## Perbaikan 1.1.1
 
@@ -53,14 +69,14 @@ disiapkan oleh pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.1.1.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.1.2.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.1.1: lihat catatan rilis v1.1.1 di GitHub.
+SHA-256 APK rilis 1.1.2: lihat catatan rilis v1.1.2 di GitHub.
 
 ## Cara Pakai
 
@@ -80,7 +96,10 @@ SHA-256 APK rilis 1.1.1: lihat catatan rilis v1.1.1 di GitHub.
 6. Di **Pengaturan**, ekspor backup JSON sebelum ganti HP atau untuk
    berjaga-jaga; impor untuk memulihkan pengaturan. Sesi login tidak
    termasuk dalam backup.
-7. Untuk logout satu akun: buka slotnya → menu ⋮ → "Hapus data slot ini".
+7. Di dalam slot, ketuk tombol kecil **⋯** di tepi kanan untuk menu
+   Dashboard / Broadcast / Muat Ulang. Geser tombol itu ke atas/bawah bila
+   posisinya mengganggu; posisinya diingat untuk semua slot.
+8. Untuk logout satu akun: buka slotnya → menu ⋮ → "Hapus data slot ini".
 
 ## Keterbatasan (jujur)
 
@@ -122,7 +141,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.1.1.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.1.2.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -141,5 +160,5 @@ make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
 ```
 
-Package: `com.bukit.manager` • versionName 1.1.1 • versionCode 3 •
+Package: `com.bukit.manager` • versionName 1.1.2 • versionCode 4 •
 minSdk 28 • targetSdk 34.
