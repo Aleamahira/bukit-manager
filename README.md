@@ -39,25 +39,28 @@ disiapkan oleh pengguna sendiri.
   unduhan APK bila ada versi lebih baru. Tanpa tracking lain.
 - **Pengaturan** — 3 tema warna tenang (Ivory Emerald, Charcoal Sage,
   Sage Mist), backup, cek update, edit nama/warna/favorit/grup per slot
-  (tekan lama kartu slot), info versi.
+  (tombol ✎ Edit di kartu slot), info versi.
 - **Di dalam slot** — top bar ringkas, floating dock (Dashboard / Broadcast /
   Muat Ulang), menu hapus data slot itu saja (logout tanpa mengganggu slot
   lain), dukungan upload file, tombol Back menavigasi riwayat WebView dulu.
 
+## Perbaikan 1.1.1
+
+- Tombol **✎ Edit** yang terlihat di tiap kartu slot untuk mengganti nama
+  Muse per akun (sebelumnya hanya lewat tekan lama kartu, sehingga sulit
+  ditemukan). Ketuk nama/avatar slot juga membuka dialog edit, dengan kolom
+  nama langsung fokus dan keyboard muncul.
+
 ## Cara Install
 
-1. Unduh `BukitManager-1.1.0.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.1.1.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.1.0:
-
-```
-0a1c07d4419995717c329eb43e8a20d7d0916e489ad0d85eafd2234c03cfd3ee
-```
+SHA-256 APK rilis 1.1.1: lihat catatan rilis v1.1.1 di GitHub.
 
 ## Cara Pakai
 
@@ -65,8 +68,11 @@ SHA-256 APK rilis 1.1.0:
    yang muncul. Sesi tersimpan di slot itu.
 2. Ulangi untuk akun lain di slot yang berbeda. Gunakan pencarian dan
    chip filter untuk melompat ke slot tertentu.
-3. Ketuk bintang di kartu untuk favorit; tekan lama kartu untuk mengganti
-   nama, warna avatar, favorit, dan grup/label slot tersebut.
+3. Ketuk bintang di kartu untuk favorit. Untuk mengganti **nama Muse**
+   per akun, ketuk tombol **✎ Edit** di kartu slot (atau ketuk nama/avatar
+   slot), ubah kolom "Nama Muse / nama akun", lalu **Simpan** — nama baru
+   langsung tampil di dashboard. Di dialog yang sama bisa juga mengganti
+   warna avatar, favorit, dan grup/label. Tekan lama kartu juga tetap bisa.
 4. Tombol **Broadcast** mengirim satu pesan ke target pilihan (semua /
    favorit / grup). Gunakan **Template…** untuk memakai pesan tersimpan,
    atau "Simpan sebagai template" untuk menyimpan pesan baru.
@@ -116,7 +122,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.1.0.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.1.1.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -135,5 +141,5 @@ make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
 ```
 
-Package: `com.bukit.manager` • versionName 1.1.0 • versionCode 2 •
+Package: `com.bukit.manager` • versionName 1.1.1 • versionCode 3 •
 minSdk 28 • targetSdk 34.

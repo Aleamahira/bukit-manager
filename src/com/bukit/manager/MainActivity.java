@@ -404,7 +404,7 @@ public class MainActivity extends Activity {
                 Collections.sort(visible, (a, b) -> Long.compare(last[b], last[a]));
             }
             countLabel.setText("Menampilkan " + visible.size() + " dari "
-                    + Store.SLOT_COUNT + " slot  •  tekan lama kartu untuk edit");
+                    + Store.SLOT_COUNT + " slot  •  ketuk \u270E untuk edit nama");
             notifyDataSetChanged();
         }
 
@@ -470,15 +470,34 @@ public class MainActivity extends Activity {
                 LinearLayout actions = new LinearLayout(MainActivity.this);
                 actions.setOrientation(LinearLayout.VERTICAL);
                 actions.setGravity(Gravity.END);
+                // Baris aksi atas: bintang favorit + tombol edit yang terlihat,
+                // agar edit nama mudah ditemukan (tidak hanya tekan lama).
+                LinearLayout topActions = new LinearLayout(MainActivity.this);
+                topActions.setOrientation(LinearLayout.HORIZONTAL);
+                topActions.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
                 h.star = new TextView(MainActivity.this);
                 h.star.setTextSize(18);
                 h.star.setGravity(Gravity.CENTER);
-                h.star.setPadding(Ui.dp(MainActivity.this, 8), 0,
-                        Ui.dp(MainActivity.this, 4), Ui.dp(MainActivity.this, 2));
-                actions.addView(h.star);
+                h.star.setContentDescription("Tandai favorit");
+                topActions.addView(h.star, new LinearLayout.LayoutParams(
+                        Ui.dp(MainActivity.this, 40), Ui.dp(MainActivity.this, 40)));
+                h.edit = Ui.pillButton(MainActivity.this, "\u270E Edit",
+                        theme.sagePale,
+                        theme.dark ? theme.text : theme.primary);
+                h.edit.setTextSize(12);
+                h.edit.setContentDescription("Edit nama Muse");
+                h.edit.setPadding(Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 6),
+                        Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 6));
+                topActions.addView(h.edit, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(MainActivity.this, 40)));
+                actions.addView(topActions);
                 h.open = Ui.pillButton(MainActivity.this, "Buka",
                         theme.primary, theme.onPrimary);
-                actions.addView(h.open);
+                LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                openLp.topMargin = Ui.dp(MainActivity.this, 4);
+                actions.addView(h.open, openLp);
                 row.addView(actions);
 
                 row.setTag(h);
@@ -511,12 +530,18 @@ public class MainActivity extends Activity {
                 showTab(0);
             });
             h.open.setOnClickListener(v -> openSlot(slot));
+            View.OnClickListener editListener = v ->
+                    Ui.showEditSlotDialog(MainActivity.this, slot, () -> showTab(0));
+            h.edit.setOnClickListener(editListener);
+            // Ketuk nama/avatar juga membuka edit (intuitif), bukan membuka slot.
+            h.name.setOnClickListener(editListener);
+            h.avatar.setOnClickListener(editListener);
             return convertView;
         }
 
         private class Holder {
             TextView avatar, name, status, slotLabel, chip, star;
-            Button open;
+            Button open, edit;
         }
     }
 
@@ -751,7 +776,8 @@ public class MainActivity extends Activity {
         page.addView(bodyText(
                 "Ada " + Store.SLOT_COUNT + " slot, masing-masing dengan sesi login Muse "
                         + "sendiri. Ketuk bintang di kartu untuk menandai favorit. "
-                        + "Tekan lama kartu untuk mengganti nama, warna avatar, favorit, "
+                        + "Ketuk tombol \u270E Edit (atau nama/avatar slot) untuk "
+                        + "mengganti nama Muse, warna avatar, favorit, "
                         + "dan grup/label (mis. Kerja, Pribadi, Klien A). Filter di halaman "
                         + "Akun bisa menyaring Semua, Favorit, Terakhir dibuka, Belum dibuka, "
                         + "atau grup tertentu. Di dalam slot ada menu untuk menghapus data "

@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -317,11 +318,13 @@ public final class Ui {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(ctx, 20), dp(ctx, 6), dp(ctx, 20), dp(ctx, 4));
 
-        EditText nameInput = input(ctx, th, "Nama slot (mis. nama akun)");
+        TextView nameLabel = text(ctx, "Nama Muse / nama akun", 13, th.textMuted, true);
+        box.addView(nameLabel);
+        EditText nameInput = input(ctx, th, "Contoh: Muse Kerja 1");
         nameInput.setText(Store.slotName(ctx, slot));
         nameInput.setSelectAllOnFocus(true);
         nameInput.setSingleLine(true);
-        box.addView(nameInput);
+        box.addView(nameInput, topMargin(ctx, 6));
 
         CheckBox favBox = new CheckBox(ctx);
         favBox.setText("★  Tandai sebagai favorit");
@@ -354,8 +357,8 @@ public final class Ui {
         ScrollView scroll = new ScrollView(ctx);
         scroll.addView(box);
 
-        dialogBuilder(ctx, th)
-                .setTitle("Edit Slot " + slot)
+        AlertDialog dialog = dialogBuilder(ctx, th)
+                .setTitle("Edit Nama Muse \u2014 Slot " + slot)
                 .setView(scroll)
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Simpan", (d, w) -> {
@@ -366,7 +369,15 @@ public final class Ui {
                     Store.setAvatarColor(ctx, slot, chosenAvatar[0]);
                     if (afterSave != null) afterSave.run();
                 })
-                .show();
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dialog.show();
+        // Kolom nama langsung fokus, teks terpilih, keyboard muncul.
+        nameInput.requestFocus();
+        nameInput.selectAll();
     }
 
     /** Dua baris lingkaran warna; chosen[0] diperbarui saat diklik. */
