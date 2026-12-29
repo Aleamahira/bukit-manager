@@ -90,25 +90,25 @@ public class MainActivity extends Activity {
 
         // Navigasi bawah pill putih hairline, item aktif sage pucat.
         FrameLayout navWrap = new FrameLayout(this);
-        navWrap.setPadding(Ui.dp(this, 20), Ui.dp(this, 6),
-                Ui.dp(this, 20), Ui.dp(this, 14));
+        navWrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 4),
+                Ui.dp(this, 16), Ui.dp(this, 8));
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackground(Ui.roundedStroke(theme.navBg, theme.cardStroke, 1, 999, this));
-        navBar.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        navBar.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
         navBar.setElevation(Ui.dp(this, 3));
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int idx = i;
             Button b = new Button(this);
             b.setText(TAB_LABELS[i]);
             b.setAllCaps(false);
-            b.setTextSize(14);
+            b.setTextSize(13);
             b.setMinHeight(0);
             b.setMinimumHeight(0);
             b.setStateListAnimator(null);
             b.setOnClickListener(v -> showTab(idx));
             navBar.addView(b, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    Ui.dp(this, 38), 1f));
         }
         navWrap.addView(navBar);
         root.addView(navWrap);
@@ -117,44 +117,45 @@ public class MainActivity extends Activity {
     }
 
     private View buildHeader() {
-        FrameLayout header = new FrameLayout(this);
-        HillsView hills = new HillsView(this, theme);
-        FrameLayout.LayoutParams hillsLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 92));
-        hillsLp.gravity = Gravity.BOTTOM;
-        header.addView(hills, hillsLp);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setGravity(Gravity.CENTER_HORIZONTAL);
-        texts.setPadding(Ui.dp(this, 20), Ui.dp(this, 14), Ui.dp(this, 20), Ui.dp(this, 10));
+        // Header ringkas satu baris agar daftar akun naik ke atas:
+        // logo kecil + wordmark/subjudul di kiri, Broadcast di kanan.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 8),
+                Ui.dp(this, 16), Ui.dp(this, 4));
 
         ImageView logo = new ImageView(this);
         int logoRes = getResources().getIdentifier(
                 "logo_header", "drawable", getPackageName());
         if (logoRes != 0) logo.setImageResource(logoRes);
         logo.setContentDescription("Logo Bukit Manager");
-        texts.addView(logo, new LinearLayout.LayoutParams(
-                Ui.dp(this, 84), Ui.dp(this, 84)));
+        header.addView(logo, new LinearLayout.LayoutParams(
+                Ui.dp(this, 38), Ui.dp(this, 38)));
 
-        TextView title = Ui.serifText(this, "BUKIT MANAGER", 25,
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.serifText(this, "BUKIT MANAGER", 17,
                 theme.dark ? theme.text : theme.primary);
-        title.setLetterSpacing(0.14f);
-        title.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tp.topMargin = Ui.dp(this, 2);
-        texts.addView(title, tp);
-
+        title.setLetterSpacing(0.10f);
+        texts.addView(title);
         TextView sub = Ui.text(this, Store.SLOT_COUNT + " slot akun Muse",
-                13, theme.textMuted, false);
-        sub.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = Ui.dp(this, 3);
-        texts.addView(sub, sp);
+                11, theme.textMuted, false);
+        texts.addView(sub);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tp.leftMargin = Ui.dp(this, 10);
+        header.addView(texts, tp);
 
-        header.addView(texts);
+        Button broadcast = Ui.pillButton(this, "Broadcast", theme.sagePale,
+                theme.dark ? theme.text : theme.primary);
+        broadcast.setTextSize(12);
+        broadcast.setPadding(Ui.dp(this, 14), Ui.dp(this, 6),
+                Ui.dp(this, 14), Ui.dp(this, 6));
+        broadcast.setOnClickListener(v ->
+                Ui.showBroadcastDialog(this, () -> showTab(tab)));
+        header.addView(broadcast, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 38)));
         return header;
     }
 
@@ -185,51 +186,45 @@ public class MainActivity extends Activity {
     private View buildAccountsPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), 0);
+        page.setPadding(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14), 0);
 
         // Pencarian pill sage pucat.
         EditText search = Ui.input(this, theme, "Cari slot akun…");
         search.setSingleLine(true);
         search.setBackground(Ui.roundedStroke(theme.searchBg, theme.cardStroke, 1, 999, this));
-        search.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 12));
+        search.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
         if (!query.isEmpty()) search.setText(query);
-        page.addView(search);
+        page.addView(search, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
 
         // Kartu ringkasan slot terpakai.
         long[] last = Store.allLastOpened(this);
         int used = 0;
         for (int i = 1; i <= Store.SLOT_COUNT; i++) if (last[i] > 0) used++;
-        page.addView(buildSummaryCard(used), marginTop(14));
+        page.addView(buildSummaryCard(used), marginTop(6));
 
-        // Judul + tombol broadcast.
+        // Judul + jumlah slot dalam satu baris ringkas.
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView listTitle = Ui.serifText(this, "Daftar Akun", 20,
+        TextView listTitle = Ui.serifText(this, "Daftar Akun", 17,
                 theme.dark ? theme.text : theme.primary);
         titleRow.addView(listTitle, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button broadcast = Ui.pillButton(this, "Broadcast", theme.sagePale,
-                theme.dark ? theme.text : theme.primary);
-        broadcast.setOnClickListener(v ->
-                Ui.showBroadcastDialog(this, () -> showTab(tab)));
-        titleRow.addView(broadcast);
-        page.addView(titleRow, marginTop(16));
+        TextView count = Ui.text(this, "", 11, theme.textMuted, false);
+        count.setGravity(Gravity.END);
+        titleRow.addView(count);
+        page.addView(titleRow, marginTop(8));
 
         // Chip filter: Semua / Favorit / Terakhir dibuka / Belum dibuka / grup.
-        page.addView(buildFilterChips(), marginTop(10));
-
-        TextView count = Ui.text(this, "", 12, theme.textMuted, false);
-        LinearLayout.LayoutParams cp = marginTop(8);
-        cp.leftMargin = Ui.dp(this, 4);
-        page.addView(count, cp);
+        page.addView(buildFilterChips(), marginTop(4));
 
         SlotAdapter adapter = new SlotAdapter(count);
         ListView list = new ListView(this);
         list.setDivider(null);
-        list.setDividerHeight(Ui.dp(this, 12));
+        list.setDividerHeight(Ui.dp(this, 8));
         list.setClipToPadding(false);
-        list.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
+        list.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, pos, id) ->
                 openSlot(adapter.slotAt(pos)));
@@ -260,38 +255,32 @@ public class MainActivity extends Activity {
     }
 
     private View buildSummaryCard(int used) {
+        // Strip ringkasan tipis satu baris + progress bar.
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20, this));
-        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
-        card.setElevation(Ui.dp(this, 1));
-
-        TextView label = Ui.text(this, "SLOT TERPAKAI", 11, theme.textMuted, true);
-        label.setLetterSpacing(0.12f);
-        card.addView(label);
+        card.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 14, this));
+        card.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView big = Ui.serifText(this, String.valueOf(used), 30,
-                theme.dark ? theme.text : theme.primary);
-        row.addView(big);
-        TextView of = Ui.text(this, "  / " + Store.SLOT_COUNT, 16, theme.textMuted, false);
-        row.addView(of);
-        TextView avail = Ui.text(this,
-                (Store.SLOT_COUNT - used) + " slot tersedia", 13, theme.textMuted, false);
-        avail.setGravity(Gravity.END);
-        row.addView(avail, new LinearLayout.LayoutParams(0,
+        TextView label = Ui.text(this,
+                "Slot terpakai " + used + "/" + Store.SLOT_COUNT,
+                12, theme.dark ? theme.text : theme.primary, true);
+        row.addView(label, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(row, marginTop(2));
+        TextView avail = Ui.text(this,
+                (Store.SLOT_COUNT - used) + " tersedia", 11, theme.textMuted, false);
+        avail.setGravity(Gravity.END);
+        row.addView(avail);
+        card.addView(row);
 
-        // Progress bar tipis.
         FrameLayout bar = new FrameLayout(this);
         bar.setBackground(Ui.rounded(theme.sagePale, 999, this));
         View fill = new View(this);
         fill.setBackground(Ui.rounded(theme.primary, 999, this));
         FrameLayout.LayoutParams fillLp = new FrameLayout.LayoutParams(
-                0, Ui.dp(this, 5));
+                0, Ui.dp(this, 3));
         bar.addView(fill, fillLp);
         bar.post(() -> {
             int w = bar.getWidth();
@@ -299,13 +288,9 @@ public class MainActivity extends Activity {
                     (int) (w * (used / (float) Store.SLOT_COUNT)));
             fill.setLayoutParams(fillLp);
         });
-        LinearLayout.LayoutParams barLp = marginTop(8);
-        barLp.height = Ui.dp(this, 5);
+        LinearLayout.LayoutParams barLp = marginTop(5);
+        barLp.height = Ui.dp(this, 3);
         card.addView(bar, barLp);
-
-        TextView note = Ui.text(this, "Kelola slot akun Muse Anda dengan rapi.",
-                12, theme.textMuted, false);
-        card.addView(note, marginTop(8));
         return card;
     }
 
@@ -331,14 +316,15 @@ public class MainActivity extends Activity {
             if (!active) {
                 b.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 999, this));
             }
-            b.setTextSize(12);
+            b.setTextSize(11);
+            b.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
             b.setOnClickListener(v -> {
                 filter = chip[0];
                 showTab(0);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Ui.dp(this, 8);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+            lp.rightMargin = Ui.dp(this, 6);
             row.addView(b, lp);
         }
         scroll.addView(row);
@@ -403,8 +389,8 @@ public class MainActivity extends Activity {
             if ("recent".equals(filter)) {
                 Collections.sort(visible, (a, b) -> Long.compare(last[b], last[a]));
             }
-            countLabel.setText("Menampilkan " + visible.size() + " dari "
-                    + Store.SLOT_COUNT + " slot  •  ketuk \u270E untuk edit nama");
+            countLabel.setText(visible.size() + "/" + Store.SLOT_COUNT
+                    + " slot \u2022 \u270E edit nama");
             notifyDataSetChanged();
         }
 
@@ -423,8 +409,8 @@ public class MainActivity extends Activity {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20,
                         MainActivity.this));
-                row.setPadding(Ui.dp(MainActivity.this, 16), Ui.dp(MainActivity.this, 14),
-                        Ui.dp(MainActivity.this, 16), Ui.dp(MainActivity.this, 14));
+                row.setPadding(Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 8),
+                        Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 8));
                 row.setElevation(Ui.dp(MainActivity.this, 1));
 
                 h = new Holder();
@@ -432,16 +418,16 @@ public class MainActivity extends Activity {
                 h.avatar.setGravity(Gravity.CENTER);
                 h.avatar.setTextColor(Color.WHITE);
                 h.avatar.setTypeface(Typeface.DEFAULT_BOLD);
-                h.avatar.setTextSize(17);
+                h.avatar.setTextSize(15);
                 row.addView(h.avatar, new LinearLayout.LayoutParams(
-                        Ui.dp(MainActivity.this, 52), Ui.dp(MainActivity.this, 52)));
+                        Ui.dp(MainActivity.this, 44), Ui.dp(MainActivity.this, 44)));
 
                 LinearLayout texts = new LinearLayout(MainActivity.this);
                 texts.setOrientation(LinearLayout.VERTICAL);
                 LinearLayout nameRow = new LinearLayout(MainActivity.this);
                 nameRow.setOrientation(LinearLayout.HORIZONTAL);
                 nameRow.setGravity(Gravity.CENTER_VERTICAL);
-                h.name = Ui.text(MainActivity.this, "", 16,
+                h.name = Ui.text(MainActivity.this, "", 15,
                         theme.dark ? theme.text : theme.primary, true);
                 nameRow.addView(h.name);
                 h.chip = Ui.text(MainActivity.this, "", 10, Color.WHITE, true);
@@ -453,18 +439,18 @@ public class MainActivity extends Activity {
                 chipLp.leftMargin = Ui.dp(MainActivity.this, 8);
                 nameRow.addView(h.chip, chipLp);
                 texts.addView(nameRow);
-                h.status = Ui.text(MainActivity.this, "", 12, theme.textMuted, false);
+                h.status = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
                 LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-                stLp.topMargin = Ui.dp(MainActivity.this, 3);
+                stLp.topMargin = Ui.dp(MainActivity.this, 2);
                 texts.addView(h.status, stLp);
-                h.slotLabel = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
+                h.slotLabel = Ui.text(MainActivity.this, "", 10, theme.textMuted, false);
                 h.slotLabel.setLetterSpacing(0.06f);
                 texts.addView(h.slotLabel, stLp);
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                tp.leftMargin = Ui.dp(MainActivity.this, 14);
+                tp.leftMargin = Ui.dp(MainActivity.this, 10);
                 row.addView(texts, tp);
 
                 LinearLayout actions = new LinearLayout(MainActivity.this);
@@ -494,9 +480,8 @@ public class MainActivity extends Activity {
                 h.open = Ui.pillButton(MainActivity.this, "Buka",
                         theme.primary, theme.onPrimary);
                 LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                openLp.topMargin = Ui.dp(MainActivity.this, 4);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(MainActivity.this, 40));
+                openLp.topMargin = Ui.dp(MainActivity.this, 2);
                 actions.addView(h.open, openLp);
                 row.addView(actions);
 
@@ -657,7 +642,7 @@ public class MainActivity extends Activity {
                 texts.setOrientation(LinearLayout.VERTICAL);
                 h.name = Ui.text(MainActivity.this, "", 15,
                         theme.dark ? theme.text : theme.primary, true);
-                h.status = Ui.text(MainActivity.this, "", 12, theme.textMuted, false);
+                h.status = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
                 texts.addView(h.name);
                 texts.addView(h.status);
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,

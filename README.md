@@ -13,9 +13,11 @@ disiapkan oleh pengguna sendiri.
 
 - **200 slot akun terpisah** — tiap slot login akun Muse yang berbeda,
   sesinya tersimpan sendiri-sendiri.
-- **Dashboard ivory emerald** — logo monogram B + bukit, kartu ringkasan
-  slot terpakai, pencarian nama/nomor/grup, daftar slot beradapter
-  (ringan untuk 200 slot), status terakhir dibuka.
+- **Dashboard kompak ivory emerald** — header ringkas satu baris (logo
+  kecil + wordmark + tombol Broadcast), strip ringkasan slot terpakai,
+  pencarian nama/nomor/grup, chip filter ramping, dan daftar slot
+  beradapter (ringan untuk 200 slot) yang naik ke atas sehingga sekitar
+  5–6 kartu akun terlihat sekaligus, status terakhir dibuka.
 - **Favorit & filter** — tandai slot favorit (bintang di kartu), saring
   daftar: Semua / Favorit / Terakhir dibuka / Belum dibuka / grup tertentu.
   Filter bekerja bersama pencarian.
@@ -49,6 +51,15 @@ disiapkan oleh pengguna sendiri.
   data slot itu saja (logout tanpa mengganggu slot lain), dukungan upload
   file, tombol Back menavigasi riwayat WebView dulu.
 
+## Perbaikan 1.1.3
+
+- Layout dashboard dirapatkan agar daftar akun lebih ke atas dan lebih
+  banyak akun tampil di layar pertama: header jadi satu baris ringkas
+  (logo kecil di kiri, Broadcast di kanan), pencarian dan strip ringkasan
+  slot terpakai lebih ramping, judul/filter/kartu akun lebih kompak, dan
+  navigasi bawah lebih tipis. Targetnya sekitar 5–6 kartu akun terlihat
+  sekaligus (sebelumnya sekitar 2–3).
+
 ## Perbaikan 1.1.2
 
 - Panel menu di dalam slot tidak lagi tampil terus-menerus menutupi kotak
@@ -69,14 +80,14 @@ disiapkan oleh pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.1.2.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.1.3.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.1.2: lihat catatan rilis v1.1.2 di GitHub.
+SHA-256 APK rilis 1.1.3: lihat catatan rilis v1.1.3 di GitHub.
 
 ## Cara Pakai
 
@@ -141,7 +152,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.1.2.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.1.3.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -160,5 +171,5 @@ make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
 ```
 
-Package: `com.bukit.manager` • versionName 1.1.2 • versionCode 4 •
+Package: `com.bukit.manager` • versionName 1.1.3 • versionCode 5 •
 minSdk 28 • targetSdk 34.

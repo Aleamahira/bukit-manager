@@ -21,7 +21,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class UpdateCheck {
 
-    public static final String CURRENT_VERSION = "1.1.2";
+    public static final String CURRENT_VERSION = "1.1.3";
     private static final String LATEST_URL =
             "https://api.github.com/repos/Aleamahira/bukit-manager/releases/latest";
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
