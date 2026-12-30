@@ -77,6 +77,8 @@ public abstract class SlotActivity extends Activity {
     /** Tanda tangan keadaan proxy terakhir yang sudah diterapkan+reload. */
     private String lastProxySignature = "";
     private boolean museErrorHintShown = false;
+    /** Slot video bersih (1.3.12): sesi pertama tanpa hook/scrape. */
+    private boolean cleanFirstSession = false;
     // Reshuffle otomatis dari slot (1.3.2): halaman error Muse asli
     // atau cangkang chat kosong berkepanjangan saat tunnel aktif
     // memicu reshuffle config berikutnya di dashboard, tanpa user
@@ -134,7 +136,8 @@ public abstract class SlotActivity extends Activity {
                 // dipasang bila tunnel terbukti aktif; bila mati proxy
                 // dicabut. Wajib VPS + tunnel mati = layar tahan,
                 // bukan halaman putih.
-                if (Store.wajibVps(SlotActivity.this)
+                if ((Store.wajibVps(SlotActivity.this)
+                        || Store.isCleanVideoSlot(SlotActivity.this, slotNumber()))
                         && !Store.isTunnelActiveForSlot(SlotActivity.this, slotNumber())) {
                     VpsTunnel.applyWebViewProxy(SlotActivity.this, slotNumber(),
                             () -> recreate());
@@ -203,8 +206,18 @@ public abstract class SlotActivity extends Activity {
                 20, theme.text, true);
         title.setGravity(Gravity.CENTER);
         page.addView(title);
+        boolean cleanSlot = Store.isCleanVideoSlot(this, slotNumber());
         TextView msg = Ui.text(this,
-                "Saklar \u201CWajib lewat VPS\u201D menyala, tetapi tunnel "
+                (cleanSlot
+                        ? "\uD83C\uDFAC Slot video bersih "
+                                + SerendibFetcher.countryName(
+                                        Store.cleanVideoCountry(this, slotNumber()))
+                                + ": slot ini sengaja tidak dibuka "
+                                + "sebelum tunnel bersama sehat dan IP "
+                                + "keluar terverifikasi, agar akunnya "
+                                + "tidak tercemar jalur biasa. "
+                        : "")
+                        + "Saklar \u201CWajib lewat VPS\u201D menyala, tetapi tunnel "
                         + "belum aktif, jadi slot ini tidak dibuka lewat jalur "
                         + "biasa. Ketuk Hubungkan sekarang untuk menghubungkan "
                         + "profil aktif (atau mengacak config lain bila gagal) "
@@ -307,9 +320,17 @@ public abstract class SlotActivity extends Activity {
             setContentView(wait);
             return;
         }
-        if (Store.wajibVps(this) && !Store.isTunnelActiveForSlot(this, slot)) {
-            showVpsBlocked(theme);
-            return;
+        cleanFirstSession = Store.CLEAN_PREPARED.equals(
+                Store.cleanVideoState(this, slot));
+        if ((Store.wajibVps(this) || Store.isCleanVideoSlot(this, slot))
+                && !VpsTunnel.isActive(this)) {
+            // Slot bersih hanya boleh terbuka lewat tunnel bersama
+            // sehat (IP terverifikasi), bukan VPN sistem/proxy lain.
+            if (Store.isCleanVideoSlot(this, slot)
+                    || !Store.isTunnelActiveForSlot(this, slot)) {
+                showVpsBlocked(theme);
+                return;
+            }
         }
         boolean resetPending = Store.isResetPending(this, slot);
         if (resetPending) {
@@ -317,6 +338,16 @@ public abstract class SlotActivity extends Activity {
             skipMarkOpenedOnce = true;
         } else {
             Store.markOpened(this, slot);
+        }
+        if (Store.isCleanVideoSlot(this, slot)) {
+            String next = Store.markCleanVideoOpened(this, slot,
+                    VpsTunnel.isActive(this));
+            if (Store.CLEAN_CONTAMINATED.equals(next)) {
+                Toast.makeText(this, "\u26A0\uFE0F Slot video bersih "
+                        + "tercemar: dibuka tanpa tunnel sehat. "
+                        + "Siapkan ulang dari reset.",
+                        Toast.LENGTH_LONG).show();
+            }
         }
 
         FrameLayout root = new FrameLayout(this);
@@ -411,6 +442,9 @@ public abstract class SlotActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
         chipBarLp.topMargin = Ui.dp(this, 3);
         tokenChip.addView(tokenChipBar, chipBarLp);
+        if (cleanFirstSession) {
+            tokenChipText.setText("\uD83C\uDFAC Video bersih");
+        }
         tokenChip.setOnClickListener(v -> Ui.showEditSlotDialog(this, slot,
                 this::updateTokenChip, s -> startPhotoPicker()));
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
@@ -845,7 +879,7 @@ public abstract class SlotActivity extends Activity {
                 // Halaman error Muse ("Ada masalah") saat tunnel aktif
                 // biasanya berarti server config gratis ditolak Muse:
                 // beri petunjuk sekali, tanpa menutupi kotak chat.
-                if (!museErrorHintShown
+                if (!cleanFirstSession && !museErrorHintShown
                         && VpsTunnel.tunnelExpectedForSlot(
                                 SlotActivity.this, slotNumber())) {
                     // Deteksi halaman error Muse yang ketat (1.3.1):
@@ -877,8 +911,15 @@ public abstract class SlotActivity extends Activity {
                             }), 2500);
                 }
                 progress.setVisibility(ProgressBar.GONE);
-                scheduleEmptyShellCheck(view);
                 CookieManager.getInstance().flush();
+                if (cleanFirstSession) {
+                    // Sesi pertama slot video bersih (1.3.12): TANPA
+                    // hook kuota, token scrape, scrape profil, cek
+                    // cangkang kosong, atau broadcast injection.
+                    // Sinyal halaman persis bawaan seperti 1.3.0.
+                    return;
+                }
+                scheduleEmptyShellCheck(view);
                 // Kirim broadcast pending untuk slot ini setelah halaman termuat.
                 broadcastRetries = 0;
                 view.postDelayed(SlotActivity.this::tryDeliverBroadcast, 1200);
@@ -1072,6 +1113,10 @@ public abstract class SlotActivity extends Activity {
      * lagi di UI dan tidak ikut backup.
      */
     private boolean applyPendingCookies() {
+        if (Store.isCleanVideoSlot(this, slotNumber())) {
+            Store.takePendingCookies(this, slotNumber());
+            return false;
+        }
         String raw = Store.takePendingCookies(this, slotNumber());
         if (raw == null || raw.trim().isEmpty()) return false;
         CookieManager cm = CookieManager.getInstance();
@@ -1470,12 +1515,14 @@ public abstract class SlotActivity extends Activity {
     }
 
     private void installQuotaHook() {
+        if (cleanFirstSession) return;
         if (webView == null
                 || Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE) return;
         webView.evaluateJavascript(quotaHookJs(), null);
     }
 
     private void scrapeTokenInfo() {
+        if (cleanFirstSession) return;
         if (webView == null || !pageLoaded) return;
         installQuotaHook();
         String js = "(function(){"
@@ -1539,6 +1586,7 @@ public abstract class SlotActivity extends Activity {
      * sisa token manual). Foto manual user tidak ditimpa.
      */
     private void scrapeProfile() {
+        if (cleanFirstSession) return;
         if (webView == null) return;
         String js = "(function(){"
                 + "var out={img:'',name:'',usage:''};"
@@ -1836,9 +1884,11 @@ public abstract class SlotActivity extends Activity {
         }
         if (webView != null) webView.onResume();
         if (applyPendingCookies() && webView != null) webView.reload();
-        updateTokenChip();
+        if (!cleanFirstSession) updateTokenChip();
         tokenHandler.removeCallbacks(tokenScrapeLoop);
-        tokenHandler.postDelayed(tokenScrapeLoop, 3000);
+        if (!cleanFirstSession) {
+            tokenHandler.postDelayed(tokenScrapeLoop, 3000);
+        }
     }
 
     @Override

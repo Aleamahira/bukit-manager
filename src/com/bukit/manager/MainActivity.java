@@ -342,6 +342,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams talkLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f);
         talkLp.leftMargin = Ui.dp(this, 10);
         actions.addView(talk, talkLp);
+        Button cleanVideo = Ui.pillButton(this,
+                "\uD83C\uDFAC  Video bersih", theme.card, theme.text);
+        cleanVideo.setBackground(Ui.roundedStroke(theme.card,
+                theme.cardStroke, 1, 16, this));
+        cleanVideo.setTextSize(13);
+        cleanVideo.setOnClickListener(v -> showCleanVideoFlow());
+        LinearLayout.LayoutParams cleanLp = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 42), 1f);
+        cleanLp.leftMargin = Ui.dp(this, 10);
+        actions.addView(cleanVideo, cleanLp);
         page.addView(actions, marginTop(10));
 
         // Pencarian ramping.
@@ -691,6 +701,11 @@ public class MainActivity extends Activity {
         actions.add("fav");
         items.add("Ganti platform\u2026"); actions.add("platform");
         items.add("VPS slot ini\u2026"); actions.add("vps");
+        if (Store.lastOpened(this, slot) == 0
+                || !Store.cleanVideoState(this, slot).isEmpty()) {
+            items.add("\uD83C\uDFAC  Slot video bersih\u2026");
+            actions.add("cleanvideo");
+        }
         items.add("Pilih foto dari galeri"); actions.add("photo");
         if (Store.hasAvatar(this, slot)) {
             items.add("Hapus foto profil"); actions.add("delphoto");
@@ -714,6 +729,7 @@ public class MainActivity extends Activity {
                             break;
                         case "platform": showPlatformPicker(slot); break;
                         case "vps": showSlotVpsPicker(slot); break;
+                        case "cleanvideo": showCleanVideoDialog(slot); break;
                         case "photo": startPhotoPicker(slot); break;
                         case "delphoto":
                             Store.deleteAvatar(this, slot);
@@ -721,6 +737,158 @@ public class MainActivity extends Activity {
                             break;
                         case "reset":
                             Ui.confirmResetSlot(this, slot, () -> showTab(0));
+                            break;
+                    }
+                });
+    }
+
+
+    /**
+     * Alur "Slot video bersih" (1.3.12): slot Muse bersih yang
+     * berpeluang tembus generate video. Dari dashboard: pakai slot
+     * bersih yang sudah disiapkan bila ada, selain itu slot kosong
+     * pertama. Tetap memakai Muse sendiri, bukan generator lain.
+     */
+    private void showCleanVideoFlow() {
+        String[] states = Store.allCleanVideoStates(this);
+        for (int i = 1; i <= Store.SLOT_COUNT; i++) {
+            if (Store.CLEAN_PREPARED.equals(states[i])
+                    || Store.CLEAN_OPENED.equals(states[i])) {
+                showCleanVideoDialog(i);
+                return;
+            }
+        }
+        long[] last = Store.allLastOpened(this);
+        int[] platforms = Store.allPlatforms(this);
+        for (int i = 1; i <= Store.SLOT_COUNT; i++) {
+            if (last[i] == 0 && platforms[i] == Store.PLATFORM_MUSE) {
+                showCleanVideoDialog(i);
+                return;
+            }
+        }
+        Toast.makeText(this, "Tidak ada slot kosong; reset satu slot "
+                + "dulu lewat menu \u22EE kartu akun", Toast.LENGTH_LONG).show();
+    }
+
+    /** Status kesiapan + langkah slot video bersih untuk satu slot. */
+    private void showCleanVideoDialog(int slot) {
+        String state = Store.cleanVideoState(this, slot);
+        String country = Store.vpsCountry(this);
+        String preparedCountry = Store.cleanVideoCountry(this, slot);
+        String shownCountry = preparedCountry.isEmpty()
+                ? country : preparedCountry;
+        VpsTunnel.State ts = VpsTunnel.readState(this);
+        boolean healthy = VpsTunnel.isActive(this);
+        boolean countryMatches = preparedCountry.isEmpty()
+                || preparedCountry.equals(country);
+        String readiness = Store.cleanVideoReadiness(state, healthy,
+                countryMatches);
+        StringBuilder msg = new StringBuilder();
+        msg.append("Status slot ").append(slot).append(": ");
+        if (Store.CLEAN_CONTAMINATED.equals(state)) {
+            msg.append("\u26A0\uFE0F TERCEMAR \u2014 slot ini sudah pernah "
+                    + "dibuka tanpa tunnel sehat. Siapkan ulang dari "
+                    + "reset dan pakai akun Muse lain yang belum "
+                    + "pernah dibuka lewat jalur biasa.\n");
+        } else if (Store.CLEAN_PREPARED.equals(state)) {
+            msg.append("\u2713 bersih, belum pernah dibuka.\n");
+        } else if (Store.CLEAN_OPENED.equals(state)) {
+            msg.append("\u2713 bersih, sudah dibuka lewat tunnel.\n");
+        } else {
+            msg.append("belum disiapkan sebagai slot video bersih.\n");
+        }
+        msg.append("Negara tunnel terpilih: ")
+                .append(SerendibFetcher.countryLabel(shownCountry))
+                .append("\nTunnel bersama: ");
+        if (healthy) {
+            msg.append("terhubung sehat");
+            if (!ts.profileName.isEmpty()) {
+                msg.append(" (").append(ts.profileName).append(")");
+            }
+            msg.append("\nIP keluar terverifikasi: ")
+                    .append(ts.exitIp == null || ts.exitIp.isEmpty()
+                            ? "(belum terbaca)" : ts.exitIp);
+        } else {
+            msg.append("belum terhubung sehat \u2014 slot tidak akan "
+                    + "terbuka sebelum tunnel sehat.");
+        }
+        if ("country-mismatch".equals(readiness)) {
+            msg.append("\n\u26A0\uFE0F Negara tab VPS sekarang ")
+                    .append(SerendibFetcher.countryName(country))
+                    .append(", beda dari negara saat slot disiapkan (")
+                    .append(SerendibFetcher.countryName(preparedCountry))
+                    .append("). Samakan dulu di tab VPS.");
+        }
+        msg.append("\n\nLangkahnya:\n"
+                + "1. Ketuk Siapkan slot bersih (slot direset, ikut "
+                + "tunnel bersama, Wajib lewat VPS menyala, preset "
+                + "wilayah/hook sinyal mati).\n"
+                + "2. Di tab VPS hubungkan tunnel negara terpilih "
+                + "sampai IP keluarnya terverifikasi.\n"
+                + "3. Baru buka slot ini dan login akun Muse yang "
+                + "belum pernah dibuka lewat jalur biasa.\n"
+                + "4. Buat obrolan baru, lalu minta videonya.\n\n"
+                + "Sesi pertama slot bersih tanpa hook kuota/token "
+                + "scrape dan sinyal halaman bawaan seperti 1.3.0. "
+                + "Ini memberi peluang tembus, bukan jaminan: kunci "
+                + "bisa juga melekat pada akunnya.");
+        List<String> items = new ArrayList<>();
+        List<String> actions = new ArrayList<>();
+        items.add("\uD83C\uDFAC  Siapkan slot bersih (reset slot "
+                + slot + ")"); actions.add("prepare");
+        items.add("Hubungkan tunnel di tab VPS"); actions.add("vps");
+        items.add("Buka slot video bersih"); actions.add("open");
+        Ui.showThemedMenu(this, "Slot video bersih \u2014 Slot " + slot,
+                msg.toString(), items, null, which -> {
+                    switch (actions.get(which)) {
+                        case "prepare":
+                            Ui.showThemedConfirm(this,
+                                    "Siapkan slot video bersih?",
+                                    "Slot " + slot + " direset jadi "
+                                            + "kosong (sesi login di HP "
+                                            + "ini dibersihkan), ikut "
+                                            + "tunnel bersama negara "
+                                            + SerendibFetcher.countryName(country)
+                                            + ", Wajib lewat VPS "
+                                            + "menyala, preset wilayah/"
+                                            + "bahasa/timezone/proxy "
+                                            + "manual dimatikan. Akun "
+                                            + "Muse-nya sendiri tidak "
+                                            + "terhapus.",
+                                    "Siapkan", true, () -> {
+                                        Store.resetSlotProfile(this, slot);
+                                        Store.sendResetBroadcast(this, slot);
+                                        Store.prepareCleanVideoSlot(
+                                                this, slot, country);
+                                        Toast.makeText(this,
+                                                "Slot " + slot + " siap "
+                                                        + "sebagai slot "
+                                                        + "video bersih "
+                                                        + SerendibFetcher.countryName(country),
+                                                Toast.LENGTH_LONG).show();
+                                        showCleanVideoDialog(slot);
+                                    });
+                            break;
+                        case "vps":
+                            showTab(2);
+                            break;
+                        case "open":
+                            String st = Store.cleanVideoState(this, slot);
+                            if (!Store.CLEAN_PREPARED.equals(st)
+                                    && !Store.CLEAN_OPENED.equals(st)) {
+                                Toast.makeText(this, "Siapkan slot "
+                                        + "bersihnya dulu", Toast.LENGTH_LONG).show();
+                                showCleanVideoDialog(slot);
+                            } else if (!VpsTunnel.isActive(this)) {
+                                Toast.makeText(this, "Tunnel belum "
+                                        + "sehat; hubungkan dulu di tab "
+                                        + "VPS sampai IP keluar "
+                                        + "terverifikasi",
+                                        Toast.LENGTH_LONG).show();
+                                showTab(2);
+                            } else {
+                                openSlot(slot);
+                            }
                             break;
                     }
                 });
@@ -824,6 +992,10 @@ public class MainActivity extends Activity {
         private final boolean[] favs = Store.allFavorites(MainActivity.this);
         private final String[] groups = Store.allGroups(MainActivity.this);
         private final String[] notes = Store.allNotes(MainActivity.this);
+        private final String[] cleanStates =
+                Store.allCleanVideoStates(MainActivity.this);
+        private final String[] cleanCountries =
+                Store.allCleanVideoCountries(MainActivity.this);
         private final String[] vpsAssign = Store.allSlotVpsAssignments(MainActivity.this);
         private final java.util.Map<String, String> vpsNames = loadVpsNames();
         private final int[] groupColors = Store.allGroupColorIndexes(MainActivity.this);
@@ -1075,7 +1247,21 @@ public class MainActivity extends Activity {
                 h.note.setVisibility(View.GONE);
             }
             String va = vpsAssign[slot];
-            if (va == null || va.isEmpty()) {
+            String cleanState = cleanStates[slot];
+            if (cleanState != null && !cleanState.isEmpty()) {
+                h.vps.setVisibility(View.VISIBLE);
+                if (Store.CLEAN_CONTAMINATED.equals(cleanState)) {
+                    h.vps.setText("\u26A0\uFE0F Video bersih tercemar");
+                    h.vps.setTextColor(theme.textMuted);
+                } else {
+                    h.vps.setText("\uD83C\uDFAC Video bersih \u2022 "
+                            + SerendibFetcher.countryName(
+                                    cleanCountries[slot])
+                            + (Store.CLEAN_OPENED.equals(cleanState)
+                                    ? " \u2022 sudah dibuka" : " \u2022 belum dibuka"));
+                    h.vps.setTextColor(theme.primary);
+                }
+            } else if (va == null || va.isEmpty()) {
                 h.vps.setVisibility(View.GONE);
             } else if ("none".equals(va)) {
                 h.vps.setVisibility(View.VISIBLE);

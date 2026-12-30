@@ -161,6 +161,7 @@ public final class Store {
     }
 
     public static void setSlotPlatform(Context ctx, int slot, int platform) {
+        if (platform != PLATFORM_MUSE && isCleanVideoSlot(ctx, slot)) return;
         Properties p = loadSettings(ctx);
         if (platform <= 0) p.remove("platform_" + slot);
         else p.setProperty("platform_" + slot, String.valueOf(platform));
@@ -303,6 +304,7 @@ public final class Store {
     }
 
     public static void setSlotTimezone(Context ctx, int slot, String tz) {
+        if (isCleanVideoSlot(ctx, slot)) return;
         Properties p = loadSettings(ctx);
         if (tz == null || tz.isEmpty()) p.remove("tz_" + slot);
         else p.setProperty("tz_" + slot, tz);
@@ -316,6 +318,7 @@ public final class Store {
         return v == null ? "" : v;
     }
     public static void setSlotLanguage(Context ctx, int slot, String lang) {
+        if (isCleanVideoSlot(ctx, slot)) return;
         Properties p = loadSettings(ctx);
         if (lang == null || lang.isEmpty()) p.remove("lang_" + slot);
         else p.setProperty("lang_" + slot, lang);
@@ -343,6 +346,7 @@ public final class Store {
         return "1".equals(loadSettings(ctx).getProperty("region_" + slot));
     }
     public static void setSlotRegionAuto(Context ctx, int slot, boolean on) {
+        if (isCleanVideoSlot(ctx, slot)) return;
         Properties p = loadSettings(ctx);
         if (on) p.setProperty("region_" + slot, "1");
         else p.remove("region_" + slot);
@@ -397,12 +401,122 @@ public final class Store {
     }
     /** Timezone efektif: preset wilayah menang atas kunci manual. */
     public static String effectiveTimezone(Context ctx, int slot) {
+        if (isCleanVideoSlot(ctx, slot)) return "";
         if (slotRegionAuto(ctx, slot)) return regionPreset(vpsCountry(ctx))[0];
         return slotTimezone(ctx, slot);
     }
     public static String effectiveLanguage(Context ctx, int slot) {
+        if (isCleanVideoSlot(ctx, slot)) return "";
         if (slotRegionAuto(ctx, slot)) return regionPreset(vpsCountry(ctx))[1];
         return slotLanguage(ctx, slot);
+    }
+
+
+    // ---------- slot video bersih (1.3.12) ----------
+    // Slot Muse yang disiapkan khusus untuk generate video: sesi
+    // direset, ikut tunnel bersama negara terpilih, Wajib lewat VPS
+    // menyala, preset wilayah/bahasa/timezone/proxy manual mati, dan
+    // sesi pertamanya tanpa hook kuota/token scrape. Tujuannya akun
+    // Muse yang belum pernah dibuka lewat jalur biasa berpeluang
+    // tidak terkunci wilayah; ini bukan jaminan tembus.
+    public static final String CLEAN_PREPARED = "prepared";
+    public static final String CLEAN_OPENED = "opened";
+    public static final String CLEAN_CONTAMINATED = "contaminated";
+
+    /** Keadaan slot bersih: "" / prepared / opened / contaminated. */
+    public static String cleanVideoState(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("cleanVideoState_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static boolean isCleanVideoSlot(Context ctx, int slot) {
+        String st = cleanVideoState(ctx, slot);
+        return CLEAN_PREPARED.equals(st) || CLEAN_OPENED.equals(st);
+    }
+
+    /** Negara tunnel saat slot bersih disiapkan (kode Serendib). */
+    public static String cleanVideoCountry(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("cleanVideo_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static String[] allCleanVideoStates(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("cleanVideoState_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
+    }
+
+    public static String[] allCleanVideoCountries(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("cleanVideo_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
+    }
+
+    /**
+     * Siapkan slot sebagai slot video bersih. Pemanggil WAJIB
+     * me-reset slot dulu (resetSlotProfile + broadcast) agar sesi
+     * lama dibersihkan proses slot; metode ini lalu menetapkan:
+     * platform Muse, ikut tunnel bersama, tanpa proxy manual,
+     * preset wilayah/bahasa/timezone mati, Wajib lewat VPS menyala.
+     */
+    public static void prepareCleanVideoSlot(Context ctx, int slot,
+                                             String country) {
+        Properties p = loadSettings(ctx);
+        p.remove("platform_" + slot);
+        p.remove("vps_" + slot);
+        p.remove("proxy_" + slot);
+        p.remove("tz_" + slot);
+        p.remove("lang_" + slot);
+        p.remove("region_" + slot);
+        p.setProperty("cleanVideo_" + slot,
+                country == null || country.isEmpty() ? vpsCountry(ctx) : country);
+        p.setProperty("cleanVideoState_" + slot, CLEAN_PREPARED);
+        p.setProperty("cleanVideoAt_" + slot,
+                String.valueOf(System.currentTimeMillis()));
+        p.setProperty("wajib_vps", "1");
+        saveSettings(ctx, p);
+        File cookies = pendingCookiesFile(ctx, slot);
+        if (cookies.exists()) cookies.delete();
+    }
+
+    /**
+     * Catat slot bersih benar-benar dibuka (halaman dimuat).
+     * Dibuka saat tunnel bersama sehat = tetap bersih (opened);
+     * dibuka tanpa tunnel sehat = tercemar (contaminated) dan
+     * statusnya jujur ditampilkan, tidak bisa kembali bersih
+     * kecuali disiapkan ulang dari reset.
+     */
+    public static String markCleanVideoOpened(Context ctx, int slot,
+                                              boolean viaHealthyTunnel) {
+        String st = cleanVideoState(ctx, slot);
+        if (!CLEAN_PREPARED.equals(st) && !CLEAN_OPENED.equals(st)) return st;
+        String next = viaHealthyTunnel ? CLEAN_OPENED : CLEAN_CONTAMINATED;
+        Properties p = loadSettings(ctx);
+        p.setProperty("cleanVideoState_" + slot, next);
+        p.setProperty("cleanVideoAt_" + slot,
+                String.valueOf(System.currentTimeMillis()));
+        saveSettings(ctx, p);
+        return next;
+    }
+
+    /** Logika kesiapan slot bersih (murni, untuk unit test). */
+    static String cleanVideoReadiness(String state, boolean tunnelHealthy,
+                                      boolean countryMatches) {
+        if (CLEAN_CONTAMINATED.equals(state)) return "contaminated";
+        if (!CLEAN_PREPARED.equals(state) && !CLEAN_OPENED.equals(state)) {
+            return "not-prepared";
+        }
+        if (!tunnelHealthy) return "waiting-tunnel";
+        if (!countryMatches) return "country-mismatch";
+        return "ready";
     }
 
     /** Account Proxy manual slot ini ("" = ikut VPS/tunnel bersama). */
@@ -413,6 +527,7 @@ public final class Store {
 
     public static void setSlotAccountProxy(Context ctx, int slot,
                                            String proxy) {
+        if (isCleanVideoSlot(ctx, slot)) return;
         Properties p = loadSettings(ctx);
         String v = proxy == null ? "" : proxy.trim();
         if (v.isEmpty()) p.remove("proxy_" + slot);
@@ -456,6 +571,8 @@ public final class Store {
     }
 
     public static void setSlotVpsAssignment(Context ctx, int slot, String assignment) {
+        if (isCleanVideoSlot(ctx, slot)
+                && assignment != null && !assignment.isEmpty()) return;
         Properties p = loadSettings(ctx);
         if (assignment == null || assignment.isEmpty()) p.remove("vps_" + slot);
         else p.setProperty("vps_" + slot, assignment);
@@ -828,7 +945,8 @@ public final class Store {
         String[] keys = {"name_", "nameAuto_", "color_", "fav_", "group_",
                 "groupColor_", "platform_", "token_", "tokenPct_",
                 "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_", "usageSource_", "vps_",
-                "note_", "tz_", "lang_", "region_", "proxy_"};
+                "note_", "tz_", "lang_", "region_", "proxy_",
+                "cleanVideo_", "cleanVideoState_", "cleanVideoAt_"};
         for (String k : keys) p.remove(k + slot);
         saveSettings(ctx, p);
         File avatar = avatarFile(ctx, slot);

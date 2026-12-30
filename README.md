@@ -12,6 +12,24 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.12
+
+- **Slot video bersih** — alur khusus tetap memakai Muse sendiri
+  untuk akun yang berpeluang tembus generate video. Tombol
+  **🎬 Video bersih** di dashboard (atau menu ⋮ kartu slot kosong)
+  menampilkan status kesiapan: negara tunnel terpilih, IP keluar
+  terverifikasi, dan slot bersih/belum dibuka/sudah tercemar.
+  Menyiapkannya me-reset slot, menetapkan ikut tunnel bersama
+  negara terpilih, menyalakan Wajib lewat VPS, dan mematikan
+  preset wilayah/bahasa/timezone/proxy manual. Slot tidak terbuka
+  sebelum tunnel bersama sehat. Sesi pertamanya tanpa hook
+  kuota/token scrape/scrape profil, sinyal halaman bawaan seperti
+  1.3.0. Langkahnya: siapkan slot → hubungkan tunnel sampai IP
+  terverifikasi → baru buka slot dan login akun Muse yang belum
+  pernah dibuka lewat jalur biasa → obrolan baru → minta video.
+  Ini memberi peluang, bukan jaminan tembus; kunci wilayah bisa
+  juga melekat pada akunnya.
+
 ## Baru di 1.3.11
 
 - **ANR saat menghubungkan diperbaiki** — dulu percobaan hubungkan
