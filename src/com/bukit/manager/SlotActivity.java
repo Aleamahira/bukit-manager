@@ -281,7 +281,7 @@ public abstract class SlotActivity extends Activity {
         // Bersihkan duplikat profil server sama (1.3.9) SEBELUM
         // pemeriksaan basi/layar tahan, agar penetapan slot menunjuk
         // profil aktif sehat, bukan duplikat error-nya.
-        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsTunnel.cleanupDuplicateProfilesAsync(this);
         // Penanda reset dari dashboard: sesi dibersihkan sebelum halaman
         // dimuat (di bawah, setelah WebView dibuat) dan slot tetap tampil
         // "Belum dibuka" sampai dibuka lagi sebagai slot kosong.

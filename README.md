@@ -12,6 +12,20 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.11
+
+- **ANR saat menghubungkan diperbaiki** — dulu percobaan hubungkan
+  memegang kunci yang sama dengan yang ditunggu thread UI selama
+  uji IP keluar + endpoint Muse, sehingga aplikasi membeku
+  ("tidak menanggapi"). Sekarang kunci koneksi, core, dan file
+  keadaan terpisah; pembersihan profil dari UI berjalan asinkron;
+  rebuild halaman VPS selama menghubungkan digabungkan.
+- **Timeout + bisa dibatalkan** — satu percobaan hubungkan dibatasi
+  total 45 detik (timeout per langkah 6-8 detik), progres tahap
+  tampil di kartu status, ada tombol **Batalkan menghubungkan**,
+  dan kegagalan lanjut ke config/reshuffle berikutnya tanpa
+  membekukan aplikasi.
+
 ## Baru di 1.3.10
 
 - **Fallback config otomatis bila daftar kosong** — daftar protokol

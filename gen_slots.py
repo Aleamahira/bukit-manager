@@ -44,8 +44,8 @@ slot_activities = "\n".join(
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.bukit.manager"
-    android:versionCode="26"
-    android:versionName="1.3.10">
+    android:versionCode="27"
+    android:versionName="1.3.11">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
 

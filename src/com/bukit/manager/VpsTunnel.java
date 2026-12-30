@@ -54,10 +54,58 @@ public final class VpsTunnel {
      *  akun). Batas wajar agar RAM/baterai tidak habis. */
     public static final int MAX_INSTANCES = 4;
     private static final java.util.Map<String, CoreController> controllers =
-            new java.util.HashMap<>();
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Map<String, Integer> ports =
-            new java.util.HashMap<>();
-    private static String sharedProfileId = "";
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile String sharedProfileId = "";
+    // 1.3.11 (ANR screenshot Alea 19:11): dulu connect() memegang
+    // kunci synchronized kelas selama uji IP keluar + endpoint Muse
+    // (puluhan detik), sedangkan thread UI memanggil
+    // cleanupDuplicateProfiles() yang synchronized pada kunci yang
+    // sama setiap broadcast progres -> UI membeku -> ANR. Sekarang:
+    // CONNECT_LOCK hanya menyerialkan percobaan hubungkan antar
+    // thread service, CORE_LOCK hanya untuk operasi singkat
+    // start/stop core, STATE_LOCK hanya baca/tulis file keadaan.
+    // Tidak ada kunci yang dipegang UI selama kerja jaringan.
+    private static final java.util.concurrent.locks.ReentrantLock
+            CONNECT_LOCK = new java.util.concurrent.locks.ReentrantLock();
+    private static final java.util.concurrent.locks.ReentrantLock
+            CORE_LOCK = new java.util.concurrent.locks.ReentrantLock();
+    private static final Object STATE_LOCK = new Object();
+    /** Batas total satu percobaan hubungkan (core+IP+Muse). */
+    static final long CONNECT_BUDGET_MS = 45000;
+    public static final String CANCEL_PREFIX = "DIBATALKAN: ";
+    private static volatile long connectGeneration = 0;
+    private static volatile Thread connectingThread = null;
+    private static final java.util.Set<HttpURLConnection> activeProbes =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<>());
+
+    /** Batalkan percobaan hubungkan yang sedang berjalan (1.3.11). */
+    public static void requestCancelConnect() {
+        connectGeneration++;
+        for (HttpURLConnection c : activeProbes) {
+            try { c.disconnect(); } catch (Throwable ignored) { }
+        }
+        Thread t = connectingThread;
+        if (t != null) t.interrupt();
+    }
+
+    static boolean connectCancelled(long generation) {
+        return generation != connectGeneration;
+    }
+
+    /** Sisa anggaran ms; <=0 berarti habis. Murni, untuk unit test. */
+    static long remainingMs(long deadline, long now) {
+        return deadline - now;
+    }
+
+    /** Timeout satu langkah: dibatasi sisa anggaran total. */
+    static int stepTimeoutMs(long deadline, long now, int capMs) {
+        long rem = remainingMs(deadline, now);
+        if (rem <= 0) return 0;
+        return (int) Math.min(capMs, Math.max(1000, rem));
+    }
     /** Selama ini service tidak menghidupkan kembali profil lama
      *  sesudah markUnhealthy (1.3.6): pemulihan diambil alih
      *  reshuffle otomatis, revive profil yang sama akan balapan. */
@@ -66,7 +114,7 @@ public final class VpsTunnel {
     public static boolean reviveSuppressed() {
         return System.currentTimeMillis() < suppressReviveUntil;
     }
-    private static boolean coreEnvReady = false;
+    private static volatile boolean coreEnvReady = false;
 
     private VpsTunnel() {
     }
@@ -102,6 +150,10 @@ public final class VpsTunnel {
     }
 
     public static State readState(Context ctx) {
+        synchronized (STATE_LOCK) { return readStateLocked(ctx); }
+    }
+
+    private static State readStateLocked(Context ctx) {
         State s = new State();
         try {
             File f = stateFile(ctx);
@@ -143,6 +195,11 @@ public final class VpsTunnel {
     }
 
     private static void writeState(Context ctx, State s, boolean broadcast) {
+        synchronized (STATE_LOCK) { writeStateLocked(ctx, s, broadcast); }
+    }
+
+    private static void writeStateLocked(Context ctx, State s,
+                                         boolean broadcast) {
         try {
             JSONObject o = new JSONObject();
             o.put("running", s.running);
@@ -412,7 +469,7 @@ public final class VpsTunnel {
      * status, layar tahan, dan proxy slot membaca keadaan yang
      * sama. Mengembalikan true bila ada profil sehat.
      */
-    public static synchronized boolean promoteHealthyProfile(Context ctx) {
+    public static boolean promoteHealthyProfile(Context ctx) {
         State s = readState(ctx);
         long now = System.currentTimeMillis();
         if (sharedHealthy(s, now)) return true;
@@ -452,7 +509,23 @@ public final class VpsTunnel {
      * slot diarahkan ke profil itu, entri keadaan duplikat error
      * dibuang, dan instance duplikat di proses ini dimatikan.
      */
-    public static synchronized void cleanupDuplicateProfiles(Context ctx) {
+    /**
+     * Versi asinkron untuk thread UI (1.3.11): dekripsi profil +
+     * baca/tulis file tidak boleh memblokir UI, apalagi mengantre
+     * di belakang percobaan hubungkan. Bila bukan thread utama,
+     * langsung jalan sinkron seperti biasa.
+     */
+    public static void cleanupDuplicateProfilesAsync(final Context ctx) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            final Context app = ctx.getApplicationContext();
+            new Thread(() -> cleanupDuplicateProfiles(app),
+                    "bukit-cleanup-profiles").start();
+        } else {
+            cleanupDuplicateProfiles(ctx);
+        }
+    }
+
+    public static void cleanupDuplicateProfiles(Context ctx) {
         try {
             VpsProfile.StoreData data = VpsProfile.load(ctx);
             State s = readState(ctx);
@@ -592,7 +665,7 @@ public final class VpsTunnel {
      * dikembalikan: status error profil lama tidak boleh memicu
      * pengacakan lagi (1.3.9).
      */
-    public static synchronized boolean markUnhealthy(Context ctx,
+    public static boolean markUnhealthy(Context ctx,
                                                   String reason) {
         State before = readState(ctx);
         if (healthyProfileId(ctx, before.profileId) != null) {
@@ -731,12 +804,16 @@ public final class VpsTunnel {
 
     // ---------------- core Xray (proses utama) ----------------
 
-    private static synchronized void ensureCoreEnv(Context ctx) {
+    private static void ensureCoreEnv(Context ctx) {
         if (coreEnvReady) return;
-        File dir = new File(ctx.getFilesDir(), "xray");
-        if (!dir.exists()) dir.mkdirs();
-        Libv2ray.initCoreEnv(dir.getAbsolutePath(), "");
-        coreEnvReady = true;
+        CORE_LOCK.lock();
+        try {
+            if (coreEnvReady) return;
+            File dir = new File(ctx.getFilesDir(), "xray");
+            if (!dir.exists()) dir.mkdirs();
+            Libv2ray.initCoreEnv(dir.getAbsolutePath(), "");
+            coreEnvReady = true;
+        } finally { CORE_LOCK.unlock(); }
     }
 
     public static String coreVersion() {
@@ -748,20 +825,28 @@ public final class VpsTunnel {
     }
 
     /** Hubungkan sebagai tunnel bersama (semua slot ikut). */
-    public static synchronized State connect(Context ctx, VpsProfile profile)
+    public static State connect(Context ctx, VpsProfile profile)
             throws Exception {
-        return connectInternal(ctx, profile, true);
+        CONNECT_LOCK.lock();
+        try { return connectInternal(ctx, profile, true); }
+        finally { CONNECT_LOCK.unlock(); }
     }
 
     /** Hubungkan profil ini sebagai instance sendiri untuk slot yang
      *  menetapkannya (port lokal berbeda, IP sendiri). */
-    public static synchronized State connectProfile(Context ctx, VpsProfile profile)
+    public static State connectProfile(Context ctx, VpsProfile profile)
             throws Exception {
-        return connectInternal(ctx, profile, false);
+        CONNECT_LOCK.lock();
+        try { return connectInternal(ctx, profile, false); }
+        finally { CONNECT_LOCK.unlock(); }
     }
 
-    private static synchronized State connectInternal(Context ctx,
+    private static State connectInternal(Context ctx,
             VpsProfile profile, boolean shared) throws Exception {
+        final long generation = connectGeneration;
+        final long deadline = System.currentTimeMillis()
+                + CONNECT_BUDGET_MS;
+        connectingThread = Thread.currentThread();
         if (shared) {
             State connecting = readState(ctx);
             connecting.phase = "connecting";
@@ -771,9 +856,28 @@ public final class VpsTunnel {
             writeState(ctx, connecting);
         }
         try {
-            return connectLocked(ctx, profile, shared);
+            return connectLocked(ctx, profile, shared, generation,
+                    deadline);
         } catch (Exception e) {
             stopProfileLocked(profile.id);
+            boolean cancelled = connectCancelled(generation)
+                    || (e.getMessage() != null
+                            && e.getMessage().startsWith(CANCEL_PREFIX));
+            if (cancelled) {
+                // Batal oleh user: keadaan idle jujur, bukan error,
+                // dan rantai reshuffle tidak dilanjutkan service.
+                if (shared) {
+                    State idle = readState(ctx);
+                    idle.running = false;
+                    idle.phase = "idle";
+                    idle.progress = "";
+                    idle.lastError = "";
+                    writeState(ctx, idle);
+                    applyWebViewProxy(ctx);
+                }
+                throw new Exception(CANCEL_PREFIX
+                        + "Menghubungkan dibatalkan.");
+            }
             if (shared) {
                 writeError(ctx, profile.name, e.getMessage());
             } else {
@@ -781,7 +885,34 @@ public final class VpsTunnel {
                         e.getMessage(), readState(ctx).museDiag, -1);
             }
             throw e;
+        } finally {
+            if (connectingThread == Thread.currentThread()) {
+                connectingThread = null;
+            }
+            // Interrupt dari tombol Batalkan tidak boleh bocor ke
+            // percobaan berikutnya di thread service yang sama.
+            Thread.interrupted();
         }
+    }
+
+    private static void checkConnectAlive(long generation, long deadline)
+            throws Exception {
+        if (connectCancelled(generation)) {
+            throw new Exception(CANCEL_PREFIX
+                    + "Menghubungkan dibatalkan.");
+        }
+        if (remainingMs(deadline, System.currentTimeMillis()) <= 0) {
+            throw new Exception("Menghubungkan melewati batas "
+                    + (CONNECT_BUDGET_MS / 1000) + " detik; server "
+                    + "terlalu lambat. Mencoba config lain.");
+        }
+    }
+
+    private static void connectProgress(Context ctx, VpsProfile profile,
+                                        boolean shared, String stage) {
+        if (!shared) return;
+        writeProgress(ctx, profile.name,
+                profile.name + " \u2014 " + stage + "\u2026");
     }
 
     private static int allocatePortLocked(String profileId, boolean shared) {
@@ -816,7 +947,8 @@ public final class VpsTunnel {
     }
 
     private static State connectLocked(Context ctx, VpsProfile profile,
-            boolean shared) throws Exception {
+            boolean shared, long generation, long deadline)
+            throws Exception {
         // Sudah jalan untuk profil ini: pakai lagi.
         CoreController existing = controllers.get(profile.id);
         if (existing != null && existing.getIsRunning()
@@ -844,6 +976,8 @@ public final class VpsTunnel {
                 && !sharedProfileId.equals(profile.id)) {
             stopProfileLocked(sharedProfileId);
         }
+        checkConnectAlive(generation, deadline);
+        connectProgress(ctx, profile, shared, "menyalakan core Xray");
         stopProfileLocked(profile.id);
         ensureCoreEnv(ctx);
         int port = allocatePortLocked(profile.id, shared);
@@ -864,6 +998,7 @@ public final class VpsTunnel {
         if (shared) sharedProfileId = profile.id;
         boolean open = false;
         for (int i = 0; i < 25 && !open; i++) {
+            checkConnectAlive(generation, deadline);
             open = proxyPortOpen(port);
             if (!open) Thread.sleep(200);
         }
@@ -871,11 +1006,17 @@ public final class VpsTunnel {
             throw new Exception("Proxy lokal core tidak terbuka di 127.0.0.1:"
                     + port + ". Coba hubungkan lagi.");
         }
+        checkConnectAlive(generation, deadline);
+        connectProgress(ctx, profile, shared, "menguji IP keluar");
         long t0 = System.currentTimeMillis();
-        String exit = fetchExitIpViaProxy(port);
+        String exit = fetchExitIpViaProxy(port, deadline);
         long latency = System.currentTimeMillis() - t0;
+        checkConnectAlive(generation, deadline);
         if (exit != null) {
-            MuseTest museTest = testMuseDeepViaProxy(port);
+            connectProgress(ctx, profile, shared,
+                    "menguji Muse (halaman, aset, API, websocket)");
+            MuseTest museTest = testMuseDeepViaProxy(port, deadline,
+                    generation);
             if (shared) {
                 State diagState = readState(ctx);
                 diagState.museDiag = museTest.detail;
@@ -916,7 +1057,7 @@ public final class VpsTunnel {
     }
 
     /** Putuskan semua tunnel (bersama + per slot). */
-    public static synchronized void disconnect(Context ctx) {
+    public static void disconnect(Context ctx) {
         for (String id : new java.util.ArrayList<>(controllers.keySet())) {
             stopProfileLocked(id);
         }
@@ -929,7 +1070,7 @@ public final class VpsTunnel {
         applyWebViewProxy(ctx);
     }
 
-    public static synchronized void disconnectProfile(Context ctx, String profileId) {
+    public static void disconnectProfile(Context ctx, String profileId) {
         stopProfileLocked(profileId);
         State s = readState(ctx);
         s.profiles.remove(profileId);
@@ -941,14 +1082,18 @@ public final class VpsTunnel {
     }
 
     private static void stopProfileLocked(String profileId) {
-        CoreController c = controllers.remove(profileId);
-        ports.remove(profileId);
+        CoreController c;
+        CORE_LOCK.lock();
+        try {
+            c = controllers.remove(profileId);
+            ports.remove(profileId);
+        } finally { CORE_LOCK.unlock(); }
         if (c != null) {
             try { c.stopLoop(); } catch (Throwable ignored) { }
         }
     }
 
-    public static synchronized boolean coreRunning() {
+    public static boolean coreRunning() {
         for (CoreController c : controllers.values()) {
             try { if (c.getIsRunning()) return true; } catch (Throwable ignored) { }
         }
@@ -957,7 +1102,7 @@ public final class VpsTunnel {
 
     /** Segarkan heartbeat semua instance hidup; tandai yang mati.
      *  Return jumlah instance yang masih hidup. */
-    public static synchronized int heartbeatProfiles(Context ctx) {
+    public static int heartbeatProfiles(Context ctx) {
         State s = readState(ctx);
         int alive = 0;
         boolean changed = false;
@@ -1181,14 +1326,27 @@ public final class VpsTunnel {
 
     private static Probe probeViaProxy(String url, String method,
                                        boolean readBody, int port) {
+        return probeViaProxy(url, method, readBody, port,
+                System.currentTimeMillis() + 20000, -1);
+    }
+
+    private static Probe probeViaProxy(String url, String method,
+                                       boolean readBody, int port,
+                                       long deadline, long generation) {
         Probe pr = new Probe();
+        if (generation >= 0 && connectCancelled(generation)) {
+            pr.error = "dibatalkan";
+            return pr;
+        }
         Proxy proxy = new Proxy(Proxy.Type.HTTP,
                 new InetSocketAddress("127.0.0.1", port));
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection(proxy);
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(12000);
+            activeProbes.add(conn);
+            long now = System.currentTimeMillis();
+            conn.setConnectTimeout(stepTimeoutMs(deadline, now, 6000));
+            conn.setReadTimeout(stepTimeoutMs(deadline, now, 8000));
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);
             conn.setRequestProperty("User-Agent", TEST_UA);
@@ -1223,7 +1381,10 @@ public final class VpsTunnel {
             pr.error = m == null || m.isEmpty()
                     ? e.getClass().getSimpleName() : m;
         } finally {
-            if (conn != null) conn.disconnect();
+            if (conn != null) {
+                activeProbes.remove(conn);
+                conn.disconnect();
+            }
         }
         return pr;
     }
@@ -1249,8 +1410,15 @@ public final class VpsTunnel {
     }
 
     public static MuseTest testMuseDeepViaProxy(int port) {
+        return testMuseDeepViaProxy(port,
+                System.currentTimeMillis() + 40000, -1);
+    }
+
+    public static MuseTest testMuseDeepViaProxy(int port, long deadline,
+                                                long generation) {
         StringBuilder detail = new StringBuilder();
-        Probe home = probeViaProxy("https://muse.ai/", "GET", true, port);
+        Probe home = probeViaProxy("https://muse.ai/", "GET", true, port,
+                deadline, generation);
         detail.append("muse.ai/ ").append(probeLabel(home));
         if (home.code < 200 || home.code >= 400) {
             return new MuseTest("halaman Muse " + probeLabel(home),
@@ -1262,7 +1430,7 @@ public final class VpsTunnel {
                 .matcher(home.body);
         if (m.find()) {
             Probe asset = probeViaProxy("https://muse.ai" + m.group(1),
-                    "GET", false, port);
+                    "GET", false, port, deadline, generation);
             detail.append("; aset ").append(probeLabel(asset));
             if (asset.code < 200 || asset.code >= 400) {
                 return new MuseTest("aset Muse " + probeLabel(asset),
@@ -1272,7 +1440,7 @@ public final class VpsTunnel {
             detail.append("; aset tidak ditemukan di HTML");
         }
         Probe session = probeViaProxy("https://muse.ai/api/session",
-                "GET", true, port);
+                "GET", true, port, deadline, generation);
         detail.append("; /api/session ").append(probeLabel(session));
         if (session.code == 403) detail.append(probeEvidence(session));
         if (!apiProbeReachable(session)) {
@@ -1280,7 +1448,7 @@ public final class VpsTunnel {
                     + probeEvidence(session), detail.toString());
         }
         Probe auth = probeViaProxy("https://muse.ai/api/auth/check",
-                "POST", true, port);
+                "POST", true, port, deadline, generation);
         detail.append("; /api/auth/check ").append(probeLabel(auth));
         if (auth.code == 403) {
             detail.append(probeEvidence(auth));
@@ -1295,7 +1463,7 @@ public final class VpsTunnel {
         // Host websocket chat Muse: harus terjangkau lewat tunnel
         // (respons HTTP apa pun selain 5xx = host menjawab).
         Probe ws = probeViaProxy("https://hatch.metaaivm.com/v1/noise",
-                "GET", false, port);
+                "GET", false, port, deadline, generation);
         detail.append("; hatch.metaaivm.com ").append(probeLabel(ws));
         if (ws.code >= 500 || ws.code < 0) {
             return new MuseTest("websocket Muse " + probeLabel(ws),
@@ -1321,17 +1489,22 @@ public final class VpsTunnel {
     }
 
     public static String fetchExitIpViaProxy(int port) {
+        return fetchExitIpViaProxy(port,
+                System.currentTimeMillis() + 30000);
+    }
+
+    public static String fetchExitIpViaProxy(int port, long deadline) {
         Proxy proxy = new Proxy(Proxy.Type.HTTP,
                 new InetSocketAddress("127.0.0.1", port));
-        return fetchExitIp(proxy);
+        return fetchExitIp(proxy, deadline);
     }
 
     /** IP keluar jalur biasa (tanpa proxy). */
     public static String fetchExitIpDirect() {
-        return fetchExitIp(null);
+        return fetchExitIp(null, System.currentTimeMillis() + 30000);
     }
 
-    private static String fetchExitIp(Proxy proxy) {
+    private static String fetchExitIp(Proxy proxy, long deadline) {
         // Jalur biasa harus eksplisit NO_PROXY (1.3.6): jangan sampai
         // proxy sistem/tunnel ikut dipakai untuk pemeriksaan langsung.
         Proxy effective = proxy == null ? Proxy.NO_PROXY : proxy;
@@ -1339,8 +1512,10 @@ public final class VpsTunnel {
             HttpURLConnection conn = (HttpURLConnection)
                     new URL("https://ipapi.co/json/")
                             .openConnection(effective);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(10000);
+            conn.setConnectTimeout(stepTimeoutMs(deadline,
+                    System.currentTimeMillis(), 6000));
+            conn.setReadTimeout(stepTimeoutMs(deadline,
+                    System.currentTimeMillis(), 6000));
             conn.setRequestProperty("User-Agent", "BukitManager/1.2.4");
             StringBuilder sb = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(
@@ -1368,11 +1543,16 @@ public final class VpsTunnel {
         String[] urls = {"https://api.ipify.org",
                 "https://checkip.amazonaws.com"};
         for (String url : urls) {
+            if (remainingMs(deadline, System.currentTimeMillis()) <= 0) {
+                return null;
+            }
             try {
                 HttpURLConnection conn = (HttpURLConnection)
                         new URL(url).openConnection(effective);
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
+                conn.setConnectTimeout(stepTimeoutMs(deadline,
+                        System.currentTimeMillis(), 6000));
+                conn.setReadTimeout(stepTimeoutMs(deadline,
+                        System.currentTimeMillis(), 6000));
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
                                 StandardCharsets.UTF_8))) {

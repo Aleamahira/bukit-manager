@@ -27,6 +27,8 @@ public class VpsTunnelService extends Service {
             "com.bukit.manager.VPS_CONNECT_PROFILE";
     public static final String ACTION_DISCONNECT_PROFILE =
             "com.bukit.manager.VPS_DISCONNECT_PROFILE";
+    public static final String ACTION_CANCEL_CONNECT =
+            "com.bukit.manager.VPS_CANCEL_CONNECT";
     public static final String EXTRA_PROFILE_ID = "profile_id";
     public static final String EXTRA_ERROR = "error";
 
@@ -63,9 +65,23 @@ public class VpsTunnelService extends Service {
         ctx.startService(intent);
     }
 
+    /** Batalkan percobaan hubungkan yang sedang berjalan (1.3.11). */
+    public static void cancelConnect(Context ctx) {
+        // Langsung di proses ini juga: memutus probe jaringan yang
+        // sedang menunggu, tanpa menunggu antrean service.
+        VpsTunnel.requestCancelConnect();
+        Intent intent = new Intent(ctx, VpsTunnelService.class);
+        intent.setAction(ACTION_CANCEL_CONNECT);
+        ctx.startService(intent);
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
+        if (ACTION_CANCEL_CONNECT.equals(action)) {
+            VpsTunnel.requestCancelConnect();
+            return START_NOT_STICKY;
+        }
         if (ACTION_DISCONNECT.equals(action)) {
             new Thread(() -> {
                 VpsTunnel.disconnect(this);
@@ -175,6 +191,9 @@ public class VpsTunnelService extends Service {
                                                 ? "gagal" : e.getMessage()));
                         String msg = e.getMessage() == null
                                 ? "" : e.getMessage();
+                        if (msg.startsWith(VpsTunnel.CANCEL_PREFIX)) {
+                            throw e;
+                        }
                         boolean museFail = msg.startsWith(
                                 VpsTunnel.MUSE_FAIL_PREFIX);
                         if (!museFail && i + 1 < attempts.size()) {
@@ -194,6 +213,19 @@ public class VpsTunnelService extends Service {
                         + " tunnel aktif (maks. " + VpsTunnel.MAX_INSTANCES + ")");
                 startHeartbeat();
             } catch (Exception e) {
+                boolean cancelled = e.getMessage() != null
+                        && e.getMessage().startsWith(
+                                VpsTunnel.CANCEL_PREFIX);
+                if (cancelled) {
+                    startForegroundWith("Menghubungkan dibatalkan");
+                    if (!VpsTunnel.coreRunning()) {
+                        stopForeground(true);
+                        stopSelf();
+                    } else {
+                        startHeartbeat();
+                    }
+                    return;
+                }
                 if (!profileOnly) VpsTunnel.writeError(this, "", e.getMessage());
                 Intent err = new Intent(VpsTunnel.ACTION_TUNNEL_STATE);
                 err.setPackage(getPackageName());

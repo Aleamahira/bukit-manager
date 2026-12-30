@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
     private String autoReshufflePendingProfileId = "";
     private String autoReshuffleReason = "";
     private long autoReshuffleChainStartedAt = 0;
+    private long lastVpsRebuildAt = 0;
     private EditText vpsNameBox;
     private EditText vpsImportBox;
     private TextView vpsFetchStatus;
@@ -117,7 +118,7 @@ public class MainActivity extends Activity {
         }
         // Bersihkan profil duplikat server sama (1.3.9) sebelum
         // status/proxy dibaca, agar profil aktif sehat yang dipakai.
-        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsTunnel.cleanupDuplicateProfilesAsync(this);
         VpsTunnel.applyWebViewProxy(this);
         buildUi();
         UpdateCheck.checkQuietly(this);
@@ -147,7 +148,7 @@ public class MainActivity extends Activity {
         String reason = intent.getStringExtra(EXTRA_AUTO_RESHUFFLE_REASON);
         autoReshuffleReturnSlot = slot;
         autoReshuffleReason = reason == null ? "" : reason;
-        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsTunnel.cleanupDuplicateProfilesAsync(this);
         // Slot sudah punya jalur sehat dan pemicunya hanya status
         // basi/layar tahan: jangan reshuffle, langsung kembali.
         // Halaman Muse error sungguhan tetap boleh reshuffle ke
@@ -1131,7 +1132,27 @@ public class MainActivity extends Activity {
                     }
                     boolean museFail = error != null
                             && error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX);
-                    if (tab == 2 || museFail) showTab(2);
+                    // 1.3.11: broadcast progres menghubungkan tiba
+                    // berkali-kali; membangun ulang halaman VPS tiap
+                    // broadcast membebani UI. Gabungkan rebuild
+                    // selama fase connecting (maks. ~1x/700ms),
+                    // hasil akhir/error tetap langsung.
+                    if (tab == 2 || museFail) {
+                        boolean connectingNow = error == null
+                                && VpsTunnel.isConnecting(
+                                        MainActivity.this);
+                        if (connectingNow) {
+                            long nowMs = System.currentTimeMillis();
+                            if (nowMs - lastVpsRebuildAt >= 700) {
+                                lastVpsRebuildAt = nowMs;
+                                showTab(2);
+                            }
+                        } else {
+                            lastVpsRebuildAt =
+                                    System.currentTimeMillis();
+                            showTab(2);
+                        }
+                    }
                     // Muse menolak server ini: reshuffle otomatis ke
                     // config lain (maks. 8 kali: India, lalu Singapura,
                     // Jepang, Belanda, Jerman), impor + hubungkan
@@ -1204,7 +1225,7 @@ public class MainActivity extends Activity {
      * cari server LAIN, bukan server sama lagi).
      */
     private boolean stopAutoReshuffleIfHealthy() {
-        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsTunnel.cleanupDuplicateProfilesAsync(this);
         boolean pageError = autoReshuffleReason.contains("Ada masalah")
                 || autoReshuffleReason.contains("isi percakapan Muse");
         boolean healthy = autoReshuffleReturnSlot > 0
@@ -1334,7 +1355,7 @@ public class MainActivity extends Activity {
         // Daftar profil + kartu status membaca keadaan bersih yang
         // sama: duplikat server sama dibersihkan, profil aktif
         // sehat dipertahankan (1.3.9).
-        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsTunnel.cleanupDuplicateProfilesAsync(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -1420,8 +1441,13 @@ public class MainActivity extends Activity {
                                 + "terhubung, tetapi IP keluar lewat "
                                 + "tunnel gagal diperiksa. Mengacak "
                                 + "config lain otomatis\u2026";
-                        boolean marked = VpsTunnel.markUnhealthy(
-                                this, reason);
+                        // 1.3.11: markUnhealthy (file + stop core)
+                        // di thread latar, hasilnya kembali ke UI;
+                        // UI tidak pernah menunggu (ANR 19:11).
+                        new Thread(() -> {
+                            boolean marked = VpsTunnel.markUnhealthy(
+                                    MainActivity.this, reason);
+                            runOnUiThread(() -> {
                         if (!marked) {
                             // Profil lain sudah sehat: pakai itu,
                             // jangan reshuffle lagi (1.3.9).
@@ -1443,6 +1469,8 @@ public class MainActivity extends Activity {
                                     System.currentTimeMillis();
                             startAutoReshuffle();
                         }
+                            });
+                        }).start();
                         return;
                     }
                     exitIp.setText(ip == null
@@ -1464,6 +1492,21 @@ public class MainActivity extends Activity {
         refreshLp.leftMargin = Ui.dp(this, 10);
         statusBtns.addView(refresh, refreshLp);
         status.addView(statusBtns, marginTop(12));
+        if (connecting) {
+            Button cancelConnect = Ui.pillButton(this,
+                    "\u25A0  Batalkan menghubungkan",
+                    Color.TRANSPARENT, Ui.dangerColor(theme));
+            cancelConnect.setOnClickListener(v -> {
+                VpsTunnelService.cancelConnect(this);
+                Toast.makeText(this,
+                        "Menghubungkan dibatalkan.",
+                        Toast.LENGTH_SHORT).show();
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(() -> showTab(2), 800);
+            });
+            status.addView(cancelConnect, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
+        }
         if (tunnel) {
             Button disconnect = Ui.pillButton(this, "\u25A0  Putuskan tunnel",
                     Color.TRANSPARENT, Ui.dangerColor(theme));
@@ -1691,7 +1734,7 @@ public class MainActivity extends Activity {
                 VpsProfile profile = VpsProfile.parse(raw);
                 String customName = nameBox.getText().toString().trim();
                 if (!customName.isEmpty()) profile.name = customName;
-                VpsTunnel.cleanupDuplicateProfiles(this);
+                VpsTunnel.cleanupDuplicateProfilesAsync(this);
                 VpsProfile.StoreData data = VpsProfile.load(this);
                 VpsProfile existing = VpsProfile.findSameServer(
                         data, profile);
@@ -1987,7 +2030,7 @@ public class MainActivity extends Activity {
      */
     private void autoConnectCandidate(VpsProfile parsed,
                                       TextView status) throws Exception {
-        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsTunnel.cleanupDuplicateProfilesAsync(this);
         VpsProfile.StoreData data = VpsProfile.load(this);
         VpsProfile existing = VpsProfile.findSameServer(data, parsed);
         if (existing != null) {
