@@ -237,6 +237,73 @@ public final class VpsTunnel {
         return e == null ? 0 : e.optInt("port", 0);
     }
 
+    /**
+     * Tunnel memang diharapkan aktif untuk slot ini (1.3.3): fase
+     * keadaan terhubung/menghubungkan untuk tunnel bersama atau
+     * profil khusus slot itu. Berbeda dari slotProxyPort()>0 yang
+     * menuntut heartbeat segar — saat core mati heartbeat menjadi
+     * basi dan port terbaca 0, padahal tunnel seharusnya aktif dan
+     * ProxyController slot masih menunjuk port mati itu
+     * (ERR_PROXY_CONNECTION_FAILED di HP Alea). Penetapan "none"
+     * dan Account Proxy manual bukan urusan tunnel VPS.
+     */
+    public static boolean tunnelExpectedForSlot(Context ctx, int slot) {
+        if (!Store.slotAccountProxy(ctx, slot).isEmpty()) return false;
+        String a = Store.slotVpsAssignment(ctx, slot);
+        if ("none".equals(a)) return false;
+        State s = readState(ctx);
+        if (a.isEmpty() || a.equals(s.profileId)) {
+            return "connected".equals(s.phase)
+                    || "connecting".equals(s.phase);
+        }
+        JSONObject e = s.profiles.optJSONObject(a);
+        return e != null && ("connected".equals(e.optString("phase"))
+                || "connecting".equals(e.optString("phase")));
+    }
+
+    /**
+     * Tunnel diharapkan aktif tetapi heartbeat-nya basi/mati:
+     * core kemungkinan dibunuh Android atau putus diam-diam.
+     * ProxyController tidak boleh dibiarkan menunjuk port mati ini.
+     */
+    public static boolean tunnelStaleForSlot(Context ctx, int slot) {
+        return tunnelExpectedForSlot(ctx, slot)
+                && slotProxyPort(ctx, slot) <= 0
+                && !isConnecting(ctx);
+    }
+
+    /**
+     * Error muat utama yang berarti jalur proxy/koneksi gagal
+     * (1.3.3): ERR_PROXY_CONNECTION_FAILED dan sejenisnya.
+     * Kode WebViewClient: CONNECT=-6, PROXY_AUTHENTICATION=-5,
+     * HOST_LOOKUP=-2, IO=-7, TIMEOUT=-8. Deskripsi Chromium
+     * (net::ERR_PROXY_...) ikut diperiksa karena kode generiknya
+     * bisa sama dengan kegagalan koneksi biasa.
+     */
+    static boolean isProxyLoadError(int errorCode, String description) {
+        String d = description == null ? ""
+                : description.toUpperCase(java.util.Locale.ROOT);
+        if (d.contains("ERR_PROXY") || d.contains("ERR_TUNNEL")
+                || d.contains("ERR_SOCKS")) return true;
+        return errorCode == -6 || errorCode == -5;
+    }
+
+    /** Cabut ProxyController proses ini tanpa syarat (1.3.3). */
+    public static void clearWebViewProxy(Context ctx, Runnable onDone) {
+        Runnable done = onDone == null ? () -> { } : onDone;
+        try {
+            if (!WebViewFeature.isFeatureSupported(
+                    WebViewFeature.PROXY_OVERRIDE)) {
+                done.run();
+                return;
+            }
+            ProxyController.getInstance()
+                    .clearProxyOverride(MAIN_EXECUTOR, done);
+        } catch (Throwable ignored) {
+            done.run();
+        }
+    }
+
     /** Penanda kegagalan khusus: server jalan tapi Muse menolak/gagal. */
     public static final String MUSE_FAIL_PREFIX = "MUSE_GAGAL: ";
 

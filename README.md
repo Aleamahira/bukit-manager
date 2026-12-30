@@ -12,6 +12,32 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.3
+
+- **Error proxy memicu pemulihan otomatis** — `ERR_PROXY_CONNECTION_FAILED`
+  (dan error proxy/koneksi sejenis) pada muatan utama slot saat tunnel
+  seharusnya aktif kini memicu jalur yang sama seperti halaman error
+  Muse: ProxyController yang menunjuk port mati dicabut, config
+  berikutnya diacak otomatis (maks. 8, cooldown 45 detik), dan slot
+  dimuat ulang setelah tunnel baru lolos uji. Syarat pemicunya fase
+  tunnel terhubung/menghubungkan atau saklar Wajib VPS — bukan port
+  proxy terbaca aktif, karena saat core mati heartbeat basi dan port
+  terbaca 0 padahal tunnel seharusnya jalan.
+- **Cari proxy gratis di Account Proxy** — tombol "Cari proxy gratis"
+  + "Reshuffle proxy" di dialog Edit slot mengambil daftar proxy
+  HTTP/HTTPS publik dari API Geonode (negara diutamakan India,
+  Singapura, Jepang, Belanda, Jerman; daftar di-cache 10 menit),
+  menguji kandidat satu per satu benar-benar menjangkau muse.ai
+  (halaman 200 + /api/session menjawab), dan mengisi kolom Account
+  Proxy otomatis dengan yang lolos; reshuffle memberi proxy berbeda.
+  Peringatan tampil di UI: proxy gratis pihak ketiga bisa lambat/
+  tidak stabil dan lalu lintas melewati server orang lain; config
+  VPS Serendib tetap pilihan utama.
+- **Penjaga heartbeat tunnel di slot** — heartbeat diperiksa tiap 15
+  detik selama slot terbuka dan saat slot dibuka; basi/mati berarti
+  proxy dicabut dan tunnel dihidupkan kembali lewat reshuffle, bukan
+  membiarkan slot memuat halaman lewat port mati.
+
 ## Baru di 1.3.2
 
 - **Reshuffle otomatis dari slot Muse** — server config gratis bisa

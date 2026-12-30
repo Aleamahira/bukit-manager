@@ -251,6 +251,25 @@ public abstract class SlotActivity extends Activity {
         // Wajib lewat VPS: Muse/akun tidak dibuka lewat jalur
         // biasa. Bila saklar menyala dan tunnel belum aktif, slot
         // ditahan di layar peringatan dan halaman tidak dimuat.
+        // Tunnel diharapkan aktif tetapi heartbeat basi/core mati
+        // (1.3.3): jangan muat slot dengan ProxyController menunjuk
+        // port mati (ERR_PROXY_CONNECTION_FAILED), dan jangan diam
+        // di layar tahan — cabut proxy lalu hidupkan kembali lewat
+        // reshuffle otomatis. Cooldown pemicu mencegah loop; bila
+        // sedang cooldown, layar tahan (Wajib VPS) atau muat biasa
+        // setelah proxy dicabut oleh applyWebViewProxy di bawah.
+        if (VpsTunnel.tunnelStaleForSlot(this, slot)
+                && triggerAutoReshuffle(
+                        "tunnel terputus (heartbeat basi)")) {
+            TextView wait = Ui.text(this,
+                    "Tunnel terputus. Mengacak config lain "
+                            + "otomatis\u2026", 15, theme.textMuted, false);
+            wait.setGravity(Gravity.CENTER);
+            wait.setPadding(Ui.dp(this, 28), Ui.dp(this, 28),
+                    Ui.dp(this, 28), Ui.dp(this, 28));
+            setContentView(wait);
+            return;
+        }
         if (Store.wajibVps(this) && !Store.isTunnelActiveForSlot(this, slot)) {
             showVpsBlocked(theme);
             return;
@@ -423,6 +442,27 @@ public abstract class SlotActivity extends Activity {
                 webView.restoreState(savedInstanceState);
             }
         });
+        scheduleTunnelWatchdog();
+    }
+
+    /**
+     * Penjaga heartbeat tunnel selama slot terbuka (1.3.3): core
+     * bisa dibunuh Android di tengah sesi; tanpa penjaga ini
+     * ProxyController tetap menunjuk port mati sampai user memuat
+     * ulang dan kena ERR_PROXY_CONNECTION_FAILED. Dicek tiap 15
+     * detik; basi = cabut proxy + reshuffle otomatis (cooldown
+     * pemicu dan batas rantai dashboard tetap berlaku).
+     */
+    private void scheduleTunnelWatchdog() {
+        healthHandler.postDelayed(() -> {
+            if (webView == null || isFinishing()) return;
+            if (VpsTunnel.tunnelStaleForSlot(this, slotNumber())) {
+                triggerAutoReshuffle(
+                        "tunnel terputus (heartbeat basi)");
+                return;
+            }
+            scheduleTunnelWatchdog();
+        }, 15000);
     }
 
 
@@ -753,18 +793,34 @@ public abstract class SlotActivity extends Activity {
             public void onReceivedError(WebView view,
                     android.webkit.WebResourceRequest request,
                     android.webkit.WebResourceError error) {
-                if (request != null && request.isForMainFrame()) {
-                    progress.setVisibility(ProgressBar.GONE);
-                    Toast.makeText(SlotActivity.this,
-                            "Halaman gagal dimuat"
-                                    + (VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) > 0
-                                            ? " lewat server VPS ini. Coba "
-                                                    + "Reshuffle config lain "
-                                                    + "di tab VPS."
-                                            : ". Periksa koneksi lalu "
-                                                    + "muat ulang."),
-                            Toast.LENGTH_LONG).show();
+                if (request == null || !request.isForMainFrame()) return;
+                progress.setVisibility(ProgressBar.GONE);
+                int code = error == null ? 0 : error.getErrorCode();
+                String desc = error == null || error.getDescription() == null
+                        ? "" : error.getDescription().toString();
+                // Error proxy/koneksi frame utama saat tunnel
+                // seharusnya aktif (1.3.3, laporan Alea:
+                // ERR_PROXY_CONNECTION_FAILED) memicu pemulihan yang
+                // sama seperti halaman error Muse: cabut proxy mati,
+                // reshuffle config berikutnya otomatis, kembali ke
+                // slot setelah lolos uji. Syaratnya tunnel MEMANG
+                // diharapkan aktif (fase terhubung/menghubungkan atau
+                // Wajib VPS) — bukan slotProxyPort()>0, karena saat
+                // core mati heartbeat basi dan port terbaca 0.
+                if (VpsTunnel.isProxyLoadError(code, desc)
+                        && triggerAutoReshuffle(
+                                "koneksi proxy gagal (" + desc + ")")) {
+                    return;
                 }
+                Toast.makeText(SlotActivity.this,
+                        "Halaman gagal dimuat"
+                                + (VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) > 0
+                                        ? " lewat server VPS ini. Coba "
+                                                + "Reshuffle config lain "
+                                                + "di tab VPS."
+                                        : ". Periksa koneksi lalu "
+                                                + "muat ulang."),
+                        Toast.LENGTH_LONG).show();
             }
 
             @Override
@@ -774,7 +830,8 @@ public abstract class SlotActivity extends Activity {
                 // biasanya berarti server config gratis ditolak Muse:
                 // beri petunjuk sekali, tanpa menutupi kotak chat.
                 if (!museErrorHintShown
-                        && VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) > 0) {
+                        && VpsTunnel.tunnelExpectedForSlot(
+                                SlotActivity.this, slotNumber())) {
                     // Deteksi halaman error Muse yang ketat (1.3.1):
                     // frasa "Ada masalah" saja TIDAK cukup karena frasa
                     // itu bisa muncul di isi percakapan yang termuat
@@ -856,13 +913,13 @@ public abstract class SlotActivity extends Activity {
     private void scheduleEmptyShellCheck(WebView view) {
         if (Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE
                 || Store.hasManualProxy(this, slotNumber())
-                || VpsTunnel.slotProxyPort(this, slotNumber()) <= 0) return;
+                || !VpsTunnel.tunnelExpectedForSlot(this, slotNumber())) return;
         healthHandler.postDelayed(() -> checkEmptyShell(view), 12000);
     }
 
     private void checkEmptyShell(WebView view) {
         if (webView == null || view != webView || isFinishing()) return;
-        if (VpsTunnel.slotProxyPort(this, slotNumber()) <= 0) return;
+        if (!VpsTunnel.tunnelExpectedForSlot(this, slotNumber())) return;
         view.evaluateJavascript(
                 "(function(){var t=document.body?"
                         + "document.body.innerText.trim():'';"
@@ -899,16 +956,22 @@ public abstract class SlotActivity extends Activity {
      * rantai reshuffle di dashboard (maks. 8, lalu berhenti dengan
      * pesan jelas).
      */
-    private void triggerAutoReshuffle(String reason) {
+    private boolean triggerAutoReshuffle(String reason) {
         long now = System.currentTimeMillis();
         if (now - lastAutoReshuffleTriggerAt
-                < AUTO_RESHUFFLE_COOLDOWN_MS) return;
-        if (Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE
-                || Store.hasManualProxy(this, slotNumber())
-                || VpsTunnel.slotProxyPort(this, slotNumber()) <= 0) return;
+                < AUTO_RESHUFFLE_COOLDOWN_MS) return false;
+        // Tunnel harus memang diharapkan aktif: fase keadaan
+        // terhubung/menghubungkan, atau saklar Wajib VPS menyala
+        // untuk slot yang tidak ditetapkan "tanpa tunnel".
+        // Account Proxy manual tidak ikut reshuffle VPS.
+        boolean wajib = Store.wajibVps(this)
+                && !"none".equals(Store.slotVpsAssignment(this, slotNumber()));
+        if (Store.hasManualProxy(this, slotNumber())
+                || (!wajib && !VpsTunnel.tunnelExpectedForSlot(
+                        this, slotNumber()))) return false;
         lastAutoReshuffleTriggerAt = now;
         Toast.makeText(this,
-                "Server VPS ini tidak stabil untuk Muse (" + reason
+                "Server VPS ini tidak stabil (" + reason
                         + "). Mengacak config lain otomatis\u2026",
                 Toast.LENGTH_LONG).show();
         Intent intent = new Intent(this, MainActivity.class);
@@ -917,7 +980,13 @@ public abstract class SlotActivity extends Activity {
         intent.putExtra(MainActivity.EXTRA_AUTO_RESHUFFLE_REASON, reason);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        startActivity(intent);
+        // Cabut ProxyController DULU agar tidak ada proses slot yang
+        // tertinggal menunjuk port mati selama reshuffle berjalan;
+        // tunnel baru memasangnya lagi lewat broadcast perubahan.
+        VpsTunnel.clearWebViewProxy(this, () -> {
+            if (!isFinishing()) startActivity(intent);
+        });
+        return true;
     }
 
     /**
