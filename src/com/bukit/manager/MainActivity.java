@@ -2047,19 +2047,81 @@ public class MainActivity extends Activity {
                              String protocol, boolean reshuffle,
                              EditText nameBox, EditText importBox,
                              TextView status, boolean autoConnect) {
-        if (ConfigSources.SOURCE_SERENDIB.equals(source)) {
-            fetchSerendib(country, protocol, reshuffle, nameBox,
-                    importBox, status, autoConnect);
+        fetchConfigChain(source, country, protocol, reshuffle,
+                nameBox, importBox, status, autoConnect, 0, "");
+    }
+
+    /**
+     * Rantai fallback config (1.3.10): daftar protokol terpilih bisa
+     * kosong untuk negara itu (mis. Serendib India VMess 0 server,
+     * VLESS ada). Urutan coba: sumber+protokol terpilih -> protokol
+     * satunya dari sumber sama -> iboxz -> morpheusadam, negara sama.
+     * User diberi tahu jalur yang akhirnya dipakai; pesan gagal
+     * manual hanya bila semua jalur kosong.
+     */
+    private void fetchConfigChain(String source, String country,
+                                  String protocol, boolean reshuffle,
+                                  EditText nameBox, EditText importBox,
+                                  TextView status, boolean autoConnect,
+                                  int stage, String note) {
+        String other = "vmess".equals(protocol) ? "vless" : "vmess";
+        String[][] chain = {
+                {source, protocol},
+                {source, other},
+                {ConfigSources.SOURCE_IBOXZ, protocol},
+                {ConfigSources.SOURCE_IBOXZ, other},
+                {ConfigSources.SOURCE_MORPHEUS, protocol},
+                {ConfigSources.SOURCE_MORPHEUS, other},
+        };
+        java.util.List<String[]> steps = new java.util.ArrayList<>();
+        for (String[] step : chain) {
+            boolean dup = false;
+            for (String[] kept : steps) {
+                if (kept[0].equals(step[0]) && kept[1].equals(step[1])) {
+                    dup = true;
+                }
+            }
+            if (!dup) steps.add(step);
+        }
+        if (stage >= steps.size()) {
+            String why = "Semua jalur config "
+                    + SerendibFetcher.countryName(country)
+                    + " kosong saat ini (" + note
+                    + "). Kolom tetap bisa diisi manual.";
+            status.setText(why);
+            if (autoConnect) {
+                continueAutoReshuffle(why);
+            } else {
+                Toast.makeText(this, why, Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        String stepSource = steps.get(stage)[0];
+        String stepProtocol = steps.get(stage)[1];
+        String stepNote = stage == 0 ? ""
+                : "Jalur dipakai: " + ConfigSources.sourceLabel(stepSource)
+                        + " " + stepProtocol.toUpperCase()
+                        + " (jalur sebelumnya kosong). ";
+        Runnable onFail = () -> fetchConfigChain(source, country,
+                protocol, reshuffle, nameBox, importBox, status,
+                autoConnect, stage + 1,
+                ConfigSources.sourceLabel(stepSource) + " "
+                        + stepProtocol.toUpperCase() + " kosong");
+        if (ConfigSources.SOURCE_SERENDIB.equals(stepSource)) {
+            fetchSerendib(country, stepProtocol, reshuffle, nameBox,
+                    importBox, status, autoConnect, onFail, stepNote);
         } else {
-            fetchBackupSource(source, country, protocol, reshuffle,
-                    nameBox, importBox, status, autoConnect);
+            fetchBackupSource(stepSource, country, stepProtocol,
+                    reshuffle, nameBox, importBox, status, autoConnect,
+                    onFail, stepNote);
         }
     }
 
     private void fetchBackupSource(String source, String country,
                                    String protocol, boolean reshuffle,
                                    EditText nameBox, EditText importBox,
-                                   TextView status, boolean autoConnect) {
+                                   TextView status, boolean autoConnect,
+                                   Runnable onFail, String note) {
         String label = ConfigSources.sourceLabel(source);
         String countryLabel = SerendibFetcher.countryName(country);
         status.setText((reshuffle ? "Mengacak" : "Mengambil")
@@ -2074,7 +2136,7 @@ public class MainActivity extends Activity {
                     lastSerendibProtocol = protocol;
                     nameBox.setText(pick.name);
                     importBox.setText(pick.link);
-                    status.setText("Terisi otomatis: " + pick.name
+                    status.setText(note + "Terisi otomatis: " + pick.name
                             + ". Ketuk Impor & Simpan Profil, lalu "
                             + "Hubungkan. Tidak cocok? Ketuk Acak / "
                             + "Reshuffle.");
@@ -2094,16 +2156,10 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    String why = "Gagal mengambil config " + label
-                            + ": " + (e.getMessage() == null
-                                    ? "jaringan?" : e.getMessage());
-                    status.setText(why);
-                    if (autoConnect) {
-                        continueAutoReshuffle(why + ".");
-                    } else {
-                        Toast.makeText(this, why + " Kolom tetap bisa "
-                                + "diisi manual.", Toast.LENGTH_LONG).show();
-                    }
+                    status.setText("Config " + countryLabel + " "
+                            + protocol.toUpperCase() + " kosong di "
+                            + label + "; mencoba jalur lain\u2026");
+                    onFail.run();
                 });
             }
         }).start();
@@ -2129,13 +2185,14 @@ public class MainActivity extends Activity {
                                EditText nameBox, EditText importBox,
                                TextView status, boolean autoConnect) {
         fetchSerendib("in", protocol, reshuffle, nameBox, importBox,
-                status, autoConnect);
+                status, autoConnect, null, "");
     }
 
     private void fetchSerendib(String country, String protocol,
                                boolean reshuffle,
                                EditText nameBox, EditText importBox,
-                               TextView status, boolean autoConnect) {
+                               TextView status, boolean autoConnect,
+                               Runnable onFail, String note) {
         String countryLabel = SerendibFetcher.countryName(country);
         status.setText(reshuffle
                 ? "Mengacak config " + countryLabel
@@ -2165,19 +2222,26 @@ public class MainActivity extends Activity {
                 }
                 final SerendibFetcher.Entry chosen = pick;
                 runOnUiThread(() -> openSerendibConfig(chosen, nameBox,
-                        importBox, status, autoConnect));
+                        importBox, status, autoConnect, note));
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    String why = "Gagal mengambil config: "
-                            + (e.getMessage() == null ? "jaringan?"
-                                    : e.getMessage());
-                    status.setText(why);
-                    if (autoConnect) {
-                        continueAutoReshuffle(why + ".");
+                    if (onFail != null) {
+                        status.setText("Config " + countryLabel + " "
+                                + protocol.toUpperCase()
+                                + " kosong di Serendib Nodes; "
+                                + "mencoba jalur lain\u2026");
+                        onFail.run();
                     } else {
-                        Toast.makeText(this, "Gagal mengambil config "
-                                + "Serendib Nodes. Kolom tetap bisa "
-                                + "diisi manual.", Toast.LENGTH_LONG).show();
+                        String why = "Gagal mengambil config: "
+                                + (e.getMessage() == null ? "jaringan?"
+                                        : e.getMessage());
+                        status.setText(why);
+                        if (autoConnect) {
+                            continueAutoReshuffle(why + ".");
+                        } else {
+                            Toast.makeText(this, why,
+                                    Toast.LENGTH_LONG).show();
+                        }
                     }
                 });
             }
@@ -2186,11 +2250,12 @@ public class MainActivity extends Activity {
 
     private void openSerendibConfig(SerendibFetcher.Entry entry,
                                     EditText nameBox, EditText importBox,
-                                    TextView status, boolean autoConnect) {
+                                    TextView status, boolean autoConnect,
+                                    String note) {
         lastSerendibId = entry.id;
         lastSerendibProtocol = entry.protocol;
         nameBox.setText(entry.suggestedName());
-        status.setText("Config terpilih: " + entry.suggestedName()
+        status.setText(note + "Config terpilih: " + entry.suggestedName()
                 + ". Membuka halaman config-nya\u2026");
         Dialog dialog = new Dialog(this);
         LinearLayout box = new LinearLayout(this);
@@ -2232,7 +2297,7 @@ public class MainActivity extends Activity {
                                 VpsProfile parsed = VpsProfile.parse(uri);
                                 importBox.setText(uri);
                                 nameBox.setText(entry.suggestedName());
-                                status.setText("Terisi otomatis: "
+                                status.setText(note + "Terisi otomatis: "
                                         + entry.suggestedName()
                                         + ". Ketuk Impor & Simpan Profil, "
                                         + "lalu Hubungkan. Tidak cocok? "

@@ -12,6 +12,16 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.10
+
+- **Fallback config otomatis bila daftar kosong** — daftar protokol
+  terpilih bisa kosong untuk negara itu (mis. Serendib India VMess
+  0 server saat VLESS ada 5). Tombol Tambahkan/Reshuffle kini
+  beralih sendiri: protokol satunya dari sumber sama, lalu sumber
+  cadangan iboxz dan morpheusadam untuk negara yang sama, dan
+  mengisi kolom nama + tautan otomatis. Jalur yang akhirnya dipakai
+  ditulis di status; pesan isi manual hanya bila semua jalur kosong.
+
 ## Baru di 1.3.9
 
 - **Profil duplikat server sama dibersihkan** — impor/reshuffle
