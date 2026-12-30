@@ -77,10 +77,21 @@ public abstract class SlotActivity extends Activity {
     /** Tanda tangan keadaan proxy terakhir yang sudah diterapkan+reload. */
     private String lastProxySignature = "";
     private boolean museErrorHintShown = false;
+    // Reshuffle otomatis dari slot (1.3.2): halaman error Muse asli
+    // atau cangkang chat kosong berkepanjangan saat tunnel aktif
+    // memicu reshuffle config berikutnya di dashboard, tanpa user
+    // harus ke tab VPS manual. Cooldown + batas rantai di dashboard
+    // (maks. 8 percobaan) mencegah loop.
+    private static long lastAutoReshuffleTriggerAt = 0;
+    private static final long AUTO_RESHUFFLE_COOLDOWN_MS = 45000;
+    private int emptyShellChecks = 0;
+    private final Handler healthHandler = new Handler(Looper.getMainLooper());
 
     private String proxySignature() {
         return Store.slotVpsAssignment(this, slotNumber()) + "|"
-                + VpsTunnel.slotProxyPort(this, slotNumber());
+                + VpsTunnel.slotProxyPort(this, slotNumber()) + "|"
+                + Store.slotAccountProxy(this, slotNumber()) + "|"
+                + Store.slotTimezone(this, slotNumber());
     }
 
     // Tombol menu melayang kecil + panelnya (tidak tampil terus-menerus).
@@ -138,6 +149,7 @@ public abstract class SlotActivity extends Activity {
                 if (signature.equals(lastProxySignature)) return;
                 lastProxySignature = signature;
                 museErrorHintShown = false;
+                emptyShellChecks = 0;
                 VpsTunnel.applyWebViewProxy(SlotActivity.this, slotNumber(), () -> {
                     if (webView != null) webView.reload();
                 });
@@ -396,6 +408,7 @@ public abstract class SlotActivity extends Activity {
 
         // Pasang/cabut proxy DULU, muat halaman setelah callback-nya
         // selesai, agar muatan pertama tidak balapan dengan proxy.
+        applyPendingCookies();
         lastProxySignature = proxySignature();
         VpsTunnel.applyWebViewProxy(this, slot, () -> {
             if (webView == null) return;
@@ -640,6 +653,37 @@ public abstract class SlotActivity extends Activity {
         String ua = s.getUserAgentString();
         if (ua != null) s.setUserAgentString(ua.replace("; wv", ""));
 
+        // Hook kuota sejak document-start (1.3.2): hook yang baru
+        // dipasang di onPageStarted/evaluateJavascript terlambat —
+        // respons kuota awal halaman Muse sudah lewat. Pola
+        // muse-switcher: bridge dipasang sebelum script halaman jalan.
+        try {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                    androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                java.util.Set<String> origins = new java.util.HashSet<>();
+                origins.add("https://muse.ai");
+                origins.add("https://*.muse.ai");
+                origins.add("https://claude.ai");
+                origins.add("https://*.claude.ai");
+                origins.add("https://gemini.google.com");
+                origins.add("https://chatgpt.com");
+                origins.add("https://*.chatgpt.com");
+                StringBuilder docJs = new StringBuilder();
+                if (Store.slotPlatform(this, slotNumber())
+                        == Store.PLATFORM_MUSE) {
+                    docJs.append(quotaHookJs()).append(";");
+                }
+                String tz = Store.slotTimezone(this, slotNumber());
+                if (!tz.isEmpty()) docJs.append(timezoneJs(tz)).append(";");
+                if (docJs.length() > 0) {
+                    androidx.webkit.WebViewCompat
+                            .addDocumentStartJavaScript(webView,
+                                    docJs.toString(), origins);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
@@ -663,6 +707,14 @@ public abstract class SlotActivity extends Activity {
             public void onPageStarted(WebView view, String url,
                                       android.graphics.Bitmap favicon) {
                 pageLoaded = false;
+                // Pasang hook kuota sedini mungkin agar respons kuota
+                // awal halaman ikut tertangkap (1.3.1).
+                installQuotaHook();
+                String tz = Store.slotTimezone(SlotActivity.this,
+                        slotNumber());
+                if (!tz.isEmpty()) {
+                    view.evaluateJavascript(timezoneJs(tz), null);
+                }
                 // Penjaga halaman putih: bila 25 detik halaman belum
                 // selesai dan tunnel ternyata mati, cabut proxy dan
                 // muat ulang jalur biasa (atau layar tahan bila
@@ -723,25 +775,36 @@ public abstract class SlotActivity extends Activity {
                 // beri petunjuk sekali, tanpa menutupi kotak chat.
                 if (!museErrorHintShown
                         && VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) > 0) {
+                    // Deteksi halaman error Muse yang ketat (1.3.1):
+                    // frasa "Ada masalah" saja TIDAK cukup karena frasa
+                    // itu bisa muncul di isi percakapan yang termuat
+                    // normal (toast palsu di 1.3.0). Halaman error asli
+                    // itu pendek, memuat tombol "Coba lagi", dan TIDAK
+                    // memuat kotak chat/sidebar obrolan.
                     view.postDelayed(() -> view.evaluateJavascript(
-                            "(function(){return document.body?"
-                                    + "document.body.innerText.slice(0,400):'';})()",
+                            "(function(){var t=document.body?"
+                                    + "document.body.innerText:'';"
+                                    + "var chat=!!document.querySelector("
+                                    + "'textarea,[contenteditable=true]');"
+                                    + "var side=t.indexOf('Obrolan utama')>=0"
+                                    + "||t.indexOf('Obrolan selingan')>=0;"
+                                    + "return (t.length<800"
+                                    + "&&t.indexOf('Ada masalah')>=0"
+                                    + "&&t.indexOf('Coba lagi')>=0"
+                                    + "&&!chat&&!side)?'error':'ok';})()",
                             value -> {
                                 if (value != null
-                                        && value.contains("Ada masalah")
+                                        && value.contains("error")
                                         && !museErrorHintShown) {
                                     museErrorHintShown = true;
-                                    Toast.makeText(SlotActivity.this,
-                                            "Muse menolak server VPS ini. "
-                                                    + "Buka tab VPS, ketuk "
-                                                    + "Reshuffle untuk config "
-                                                    + "India lain, lalu "
-                                                    + "Hubungkan lagi.",
-                                            Toast.LENGTH_LONG).show();
+                                    triggerAutoReshuffle(
+                                            "halaman Muse menampilkan "
+                                                    + "\u201CAda masalah\u201D");
                                 }
                             }), 2500);
                 }
                 progress.setVisibility(ProgressBar.GONE);
+                scheduleEmptyShellCheck(view);
                 CookieManager.getInstance().flush();
                 // Kirim broadcast pending untuk slot ini setelah halaman termuat.
                 broadcastRetries = 0;
@@ -779,6 +842,179 @@ public abstract class SlotActivity extends Activity {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    /**
+     * Cangkang chat kosong berkepanjangan (1.3.2): kotak "Kirim pesan"
+     * ada tetapi isi percakapan tidak pernah termuat saat tunnel aktif
+     * = server config tidak stabil untuk sesi Muse sungguhan.
+     * Dicek dua kali berjarak 12 detik; keduanya harus kosong sebelum
+     * memicu reshuffle. Percakapan baru yang sehat menampilkan sapaan
+     * + saran (teks jauh lebih panjang) dan riwayat termuat memuat
+     * sidebar/pesan, jadi tidak ikut terpicu.
+     */
+    private void scheduleEmptyShellCheck(WebView view) {
+        if (Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE
+                || Store.hasManualProxy(this, slotNumber())
+                || VpsTunnel.slotProxyPort(this, slotNumber()) <= 0) return;
+        healthHandler.postDelayed(() -> checkEmptyShell(view), 12000);
+    }
+
+    private void checkEmptyShell(WebView view) {
+        if (webView == null || view != webView || isFinishing()) return;
+        if (VpsTunnel.slotProxyPort(this, slotNumber()) <= 0) return;
+        view.evaluateJavascript(
+                "(function(){var t=document.body?"
+                        + "document.body.innerText.trim():'';"
+                        + "var chat=!!document.querySelector("
+                        + "'textarea,[contenteditable=true]');"
+                        + "var side=t.indexOf('Obrolan utama')>=0"
+                        + "||t.indexOf('Obrolan selingan')>=0;"
+                        + "var err=t.indexOf('Ada masalah')>=0"
+                        + "&&t.indexOf('Coba lagi')>=0;"
+                        + "return (chat&&!side&&!err&&t.length<160)"
+                        + "?'empty':'ok';})()",
+                value -> {
+                    if (value != null && value.contains("empty")) {
+                        emptyShellChecks++;
+                        if (emptyShellChecks >= 2) {
+                            emptyShellChecks = 0;
+                            triggerAutoReshuffle(
+                                    "isi percakapan Muse tidak "
+                                            + "termuat lewat server ini");
+                        } else {
+                            healthHandler.postDelayed(
+                                    () -> checkEmptyShell(view), 12000);
+                        }
+                    } else {
+                        emptyShellChecks = 0;
+                    }
+                });
+    }
+
+    /**
+     * Minta dashboard melakukan reshuffle config berikutnya otomatis
+     * dan kembali ke slot ini setelah tunnel baru lolos uji. Cooldown
+     * 45 detik antar pemicu dari slot; batas total percobaan dijaga
+     * rantai reshuffle di dashboard (maks. 8, lalu berhenti dengan
+     * pesan jelas).
+     */
+    private void triggerAutoReshuffle(String reason) {
+        long now = System.currentTimeMillis();
+        if (now - lastAutoReshuffleTriggerAt
+                < AUTO_RESHUFFLE_COOLDOWN_MS) return;
+        if (Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE
+                || Store.hasManualProxy(this, slotNumber())
+                || VpsTunnel.slotProxyPort(this, slotNumber()) <= 0) return;
+        lastAutoReshuffleTriggerAt = now;
+        Toast.makeText(this,
+                "Server VPS ini tidak stabil untuk Muse (" + reason
+                        + "). Mengacak config lain otomatis\u2026",
+                Toast.LENGTH_LONG).show();
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.putExtra(MainActivity.EXTRA_AUTO_RESHUFFLE_SLOT,
+                slotNumber());
+        intent.putExtra(MainActivity.EXTRA_AUTO_RESHUFFLE_REASON, reason);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+    }
+
+    /**
+     * Lock Timezone slot (1.3.2): override zona waktu yang dilihat
+     * halaman (Intl.DateTimeFormat + Date.getTimezoneOffset) sejak
+     * halaman mulai dimuat, sesuai pilihan slot ini.
+     */
+    private String timezoneJs(String tz) {
+        return "(function(){try{var TZ='" + tz + "';"
+                + "if(window.__bukitTz===TZ)return;window.__bukitTz=TZ;"
+                + "var ODTF=Intl.DateTimeFormat;"
+                + "function NDTF(l,o){o=o||{};if(!o.timeZone)o.timeZone=TZ;"
+                + "return new ODTF(l,o);}"
+                + "NDTF.prototype=ODTF.prototype;"
+                + "NDTF.supportedLocalesOf=ODTF.supportedLocalesOf;"
+                + "Intl.DateTimeFormat=NDTF;"
+                + "var fmt=new ODTF('en-US',{timeZone:TZ,hour12:false,"
+                + "year:'numeric',month:'2-digit',day:'2-digit',"
+                + "hour:'2-digit',minute:'2-digit',second:'2-digit'});"
+                + "Date.prototype.getTimezoneOffset=function(){try{"
+                + "var parts={};fmt.formatToParts(this).forEach(function(p){"
+                + "parts[p.type]=p.value;});"
+                + "var asUTC=Date.UTC(+parts.year,+parts.month-1,+parts.day,"
+                + "(+parts.hour)%24,+parts.minute,+parts.second);"
+                + "return Math.round((this.getTime()-asUTC)/60000);"
+                + "}catch(e){return 0;}};"
+                + "}catch(e){}})()";
+    }
+
+    /**
+     * Paste Cookies (1.3.2): cookie pending dari dialog Edit
+     * diterapkan ke CookieManager sesi slot ini untuk domain
+     * platformnya, lalu file pending dihapus. Format diterima:
+     * header "nama=nilai; nama2=nilai2", baris Netscape, atau JSON
+     * array [{name,value,domain}]. Cookie tidak pernah ditampilkan
+     * lagi di UI dan tidak ikut backup.
+     */
+    private boolean applyPendingCookies() {
+        String raw = Store.takePendingCookies(this, slotNumber());
+        if (raw == null || raw.trim().isEmpty()) return false;
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        String home = homeUrl();
+        int applied = 0;
+        try {
+            String trimmed = raw.trim();
+            if (trimmed.startsWith("[")) {
+                org.json.JSONArray arr = new org.json.JSONArray(trimmed);
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String name = o.optString("name", "");
+                    String value = o.optString("value", "");
+                    String domain = o.optString("domain", "");
+                    if (name.isEmpty()) continue;
+                    String url = domain.isEmpty() ? home
+                            : "https://" + domain.replaceFirst("^\\.", "");
+                    cm.setCookie(url, name + "=" + value
+                            + "; Path=/; Secure");
+                    applied++;
+                }
+            } else if (trimmed.contains("\t")) {
+                for (String line : trimmed.split("\n")) {
+                    String[] f = line.trim().split("\t");
+                    if (f.length >= 7 && !f[5].isEmpty()) {
+                        String url = "https://"
+                                + f[0].replaceFirst("^\\.", "");
+                        cm.setCookie(url, f[5] + "=" + f[6]
+                                + "; Path=" + (f[2].isEmpty() ? "/" : f[2])
+                                + "; Secure");
+                        applied++;
+                    }
+                }
+            } else {
+                for (String pair : trimmed.split(";")) {
+                    String kv = pair.trim();
+                    int eq = kv.indexOf('=');
+                    if (eq <= 0) continue;
+                    String name = kv.substring(0, eq).trim();
+                    String low = name.toLowerCase(Locale.ROOT);
+                    if (low.equals("path") || low.equals("domain")
+                            || low.equals("expires")
+                            || low.equals("max-age")
+                            || low.equals("samesite")) continue;
+                    cm.setCookie(home, kv + "; Path=/; Secure");
+                    applied++;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        cm.flush();
+        if (applied > 0) {
+            Toast.makeText(this, applied
+                    + " cookie diterapkan ke sesi slot ini",
+                    Toast.LENGTH_LONG).show();
+        }
+        return applied > 0;
     }
 
     /** Kirim hasil file chooser tepat sekali (null = batal). */
@@ -1044,36 +1280,83 @@ public abstract class SlotActivity extends Activity {
      * tambahan ke server dan tidak ada angka karangan: bila halaman
      * tidak pernah memuat data kuota, tidak ada yang dilaporkan.
      */
-    private void installQuotaHook() {
-        if (webView == null
-                || Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE) return;
-        String js = "(function(){"
+    /**
+     * JS hook kuota. Muse memuat data langganan/kuota lewat server
+     * action subscription + WebSocket (pola yang sama yang dibaca
+     * muse-switcher), bukan selalu fetch JSON berfield percent_*.
+     * Karena itu scan mencakup: fetch/XHR (semua /api/ + keyword),
+     * pesan WebSocket, dan cache local/sessionStorage sesi ini.
+     * Field yang dikenali: persen terpakai/sisa berbagai nama,
+     * fraksi 0-1, dan pasangan used/total atau remaining/total
+     * berkonteks kuota. Tanpa permintaan tambahan, tanpa karangan.
+     */
+    private String quotaHookJs() {
+        return "(function(){"
                 + "if(window.__bukitQuotaHook)return;window.__bukitQuotaHook=1;"
-                + "function scan(txt){try{"
-                + "var um=txt.match(/\"(?:percent_used|used_percent|usage_percent|usedPercent|planUsedPercent)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i);"
-                + "var rm=txt.match(/\"(?:percent_remaining|remaining_percent|remainingPercent|planRemainingPercent)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i);"
-                + "if(um||rm){var used=um?Math.round(parseFloat(um[1])):100-Math.round(parseFloat(rm[1]));"
-                + "var rem=rm?Math.round(parseFloat(rm[1])):100-used;"
-                + "window.__bukitQuota={used:Math.max(0,Math.min(100,used)),"
-                + "remaining:Math.max(0,Math.min(100,rem)),at:Date.now()};}"
-                + "}catch(e){}}"
-                + "try{['__muse_cached_quota_detail_v2__','__muse_cached_quota__']"
-                + ".forEach(function(k){var v=localStorage.getItem(k);if(v)scan(v);});}catch(e){}"
+                + "function setQ(used,rem){used=Math.max(0,Math.min(100,Math.round(used)));"
+                + "rem=Math.max(0,Math.min(100,Math.round(rem)));"
+                + "window.__bukitQuota={used:used,remaining:rem,at:Date.now()};}"
+                + "function num(re,txt){var m=txt.match(re);"
+                + "return m?parseFloat(m[1]):null;}"
+                + "function scan(txt){try{if(!txt||typeof txt!=='string'"
+                + "||txt.length>600000)return;"
+                + "var um=num(/\"[a-z_]*(?:percent_used|used_percent|usage_percent|percentUsed|usedPercent|usagePercent|planUsedPercent|quota_used_percent|used_percentage|percentage_used|weekly_usage_percent|base_usage_percent)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i,txt);"
+                + "var rm=num(/\"[a-z_]*(?:percent_remaining|remaining_percent|percentRemaining|remainingPercent|planRemainingPercent|quota_remaining_percent|remaining_percentage|percentage_remaining)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i,txt);"
+                + "if(um!==null||rm!==null){var u=um!==null?um:100-rm;"
+                + "var r=rm!==null?rm:100-u;setQ(u,r);return;}"
+                + "var uf=num(/\"[a-z_]*(?:used_fraction|usage_fraction|usedFraction|usageFraction)\"\\s*:\\s*(0(?:\\.\\d+)?|1(?:\\.0+)?)/i,txt);"
+                + "var rf=num(/\"[a-z_]*(?:remaining_fraction|remainingFraction)\"\\s*:\\s*(0(?:\\.\\d+)?|1(?:\\.0+)?)/i,txt);"
+                + "if(uf!==null||rf!==null){var u2=uf!==null?uf*100:100-rf*100;"
+                + "setQ(u2,100-u2);return;}"
+                + "if(/quota|usage|subscription|plan|limit/i.test(txt)){"
+                + "var used=num(/\"(?:quota_used|used_quota|usage_used|used)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i,txt);"
+                + "var rem2=num(/\"(?:quota_remaining|remaining_quota|usage_remaining|remaining)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i,txt);"
+                + "var tot=num(/\"(?:quota_total|total_quota|usage_total|quota_limit|limit|total)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i,txt);"
+                + "if(tot&&tot>0&&used!==null&&used<=tot){setQ(used/tot*100,100-used/tot*100);return;}"
+                + "if(tot&&tot>0&&rem2!==null&&rem2<=tot){setQ(100-rem2/tot*100,rem2/tot*100);return;}"
+                + "}}catch(e){}}"
+                + "window.__bukitScanQuotaCache=function(){try{"
+                + "var stores=[];try{stores.push(localStorage);}catch(e){}"
+                + "try{stores.push(sessionStorage);}catch(e){}"
+                + "for(var s=0;s<stores.length;s++){var st=stores[s];"
+                + "for(var i=0;i<st.length;i++){var k=st.key(i);"
+                + "var v=k?st.getItem(k):null;"
+                + "if(v&&(v.indexOf('percent')>=0||v.indexOf('quota')>=0"
+                + "||v.indexOf('usage')>=0||/quota|usage|plan|limit|billing|subscription/i.test(k)))scan(v);}}"
+                + "}catch(e){}};"
+                + "try{window.__bukitScanQuotaCache();}catch(e){}"
                 + "var of=window.fetch;"
                 + "if(of){window.fetch=function(){var p=of.apply(this,arguments);"
                 + "try{var u=typeof arguments[0]==='string'?arguments[0]:(arguments[0]&&arguments[0].url)||'';"
-                + "if(/usage|quota|limit|billing|plan|subscription/i.test(u)){"
-                + "p.then(function(r){try{if(r&&r.ok){var ct=(r.headers&&r.headers.get('content-type'))||'';"
-                + "if(ct.indexOf('json')>=0)r.clone().text().then(scan).catch(function(){});}}catch(e){}})"
+                + "if(/usage|quota|limit|billing|plan|subscription|\\/api\\//i.test(u)){"
+                + "p.then(function(r){try{if(r&&r.ok){"
+                + "r.clone().text().then(scan).catch(function(){});}}catch(e){}})"
                 + ".catch(function(){});}}catch(e){}return p;};}"
                 + "var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;"
                 + "XMLHttpRequest.prototype.open=function(m,u){this.__bukitUrl=u;return oo.apply(this,arguments);};"
                 + "XMLHttpRequest.prototype.send=function(){var x=this;"
-                + "if(/usage|quota|limit|billing|plan|subscription/i.test(x.__bukitUrl||'')){"
+                + "if(/usage|quota|limit|billing|plan|subscription|\\/api\\//i.test(x.__bukitUrl||'')){"
                 + "x.addEventListener('load',function(){try{scan(x.responseText||'');}catch(e){}});}"
                 + "return os.apply(this,arguments);};"
+                // Data kuota Muse juga datang lewat WebSocket sesi.
+                + "var OW=window.WebSocket;"
+                + "if(OW&&!OW.__bukitHooked){var NW=function(u,p){"
+                + "var ws=p!==undefined?new OW(u,p):new OW(u);"
+                + "try{ws.addEventListener('message',function(ev){try{"
+                + "if(typeof ev.data==='string')scan(ev.data);"
+                + "else if(ev.data&&ev.data.text)ev.data.text().then(scan).catch(function(){});"
+                + "}catch(e){}});}catch(e){}return ws;};"
+                + "NW.prototype=OW.prototype;NW.__bukitHooked=1;"
+                + "NW.CONNECTING=OW.CONNECTING;NW.OPEN=OW.OPEN;"
+                + "NW.CLOSING=OW.CLOSING;NW.CLOSED=OW.CLOSED;"
+                + "window.WebSocket=NW;}"
                 + "})()";
-        webView.evaluateJavascript(js, null);
+    }
+
+    private void installQuotaHook() {
+        if (webView == null
+                || Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE) return;
+        webView.evaluateJavascript(quotaHookJs(), null);
     }
 
     private void scrapeTokenInfo() {
@@ -1081,6 +1364,7 @@ public abstract class SlotActivity extends Activity {
         installQuotaHook();
         String js = "(function(){"
                 + "var out={pct:-1,kind:'',usage:'',chars:0,quotaUsed:-1,quotaRem:-1};"
+                + "try{if(window.__bukitScanQuotaCache)window.__bukitScanQuotaCache();}catch(e){}"
                 + "try{if(window.__bukitQuota){out.quotaUsed=window.__bukitQuota.used;"
                 + "out.quotaRem=window.__bukitQuota.remaining;}}catch(e){}"
                 + "try{"
@@ -1435,6 +1719,7 @@ public abstract class SlotActivity extends Activity {
             Store.markOpened(this, slotNumber());
         }
         if (webView != null) webView.onResume();
+        if (applyPendingCookies() && webView != null) webView.reload();
         updateTokenChip();
         tokenHandler.removeCallbacks(tokenScrapeLoop);
         tokenHandler.postDelayed(tokenScrapeLoop, 3000);
@@ -1443,6 +1728,7 @@ public abstract class SlotActivity extends Activity {
     @Override
     protected void onDestroy() {
         tokenHandler.removeCallbacks(tokenScrapeLoop);
+        healthHandler.removeCallbacksAndMessages(null);
         dockHandler.removeCallbacks(dockAutoClose);
         try {
             unregisterReceiver(broadcastReceiver);

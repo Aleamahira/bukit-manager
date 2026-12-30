@@ -224,6 +224,98 @@ public final class Store {
         return v == null ? "" : v;
     }
 
+    // ---------- pilihan akun ala Muse Switcher (1.3.2) ----------
+    // Note, Lock Timezone, Account Proxy manual, Paste Cookies.
+    public static final String[] TIMEZONE_LABELS = {
+            "Ikuti sistem (bawaan)", "US West — Los Angeles",
+            "US East — New York", "UK — London", "Germany — Berlin",
+            "Singapore", "South Korea — Seoul", "Japan — Tokyo",
+            "Hong Kong", "Taipei", "Shanghai",
+            "Vietnam — Ho Chi Minh", "India — Kolkata", "UTC"};
+    public static final String[] TIMEZONE_IDS = {
+            "", "America/Los_Angeles", "America/New_York",
+            "Europe/London", "Europe/Berlin", "Asia/Singapore",
+            "Asia/Seoul", "Asia/Tokyo", "Asia/Hong_Kong",
+            "Asia/Taipei", "Asia/Shanghai", "Asia/Ho_Chi_Minh",
+            "Asia/Kolkata", "UTC"};
+
+    public static String slotNote(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("note_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static String[] allNotes(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("note_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
+    }
+
+    public static void setSlotNote(Context ctx, int slot, String note) {
+        Properties p = loadSettings(ctx);
+        String n = note == null ? "" : note.trim();
+        if (n.length() > 200) n = n.substring(0, 200);
+        if (n.isEmpty()) p.remove("note_" + slot);
+        else p.setProperty("note_" + slot, n);
+        saveSettings(ctx, p);
+    }
+
+    /** Zona waktu terkunci slot ini ("" = ikuti sistem). */
+    public static String slotTimezone(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("tz_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static void setSlotTimezone(Context ctx, int slot, String tz) {
+        Properties p = loadSettings(ctx);
+        if (tz == null || tz.isEmpty()) p.remove("tz_" + slot);
+        else p.setProperty("tz_" + slot, tz);
+        saveSettings(ctx, p);
+    }
+
+    /** Account Proxy manual slot ini ("" = ikut VPS/tunnel bersama). */
+    public static String slotAccountProxy(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("proxy_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static void setSlotAccountProxy(Context ctx, int slot,
+                                           String proxy) {
+        Properties p = loadSettings(ctx);
+        String v = proxy == null ? "" : proxy.trim();
+        if (v.isEmpty()) p.remove("proxy_" + slot);
+        else p.setProperty("proxy_" + slot, v);
+        saveSettings(ctx, p);
+    }
+
+    public static boolean hasManualProxy(Context ctx, int slot) {
+        return !slotAccountProxy(ctx, slot).isEmpty();
+    }
+
+    // Paste Cookies: disimpan sebagai file pending privat, diterapkan
+    // proses slot ke CookieManager sesinya lalu file dihapus. Tidak
+    // pernah ditampilkan lagi di UI dan tidak ikut backup.
+    private static File pendingCookiesFile(Context ctx, int slot) {
+        return new File(stateDir(ctx), "cookies_" + slot + ".txt");
+    }
+
+    public static void savePendingCookies(Context ctx, int slot,
+                                          String cookies) {
+        if (cookies == null || cookies.trim().isEmpty()) return;
+        writeText(pendingCookiesFile(ctx, slot), cookies.trim());
+    }
+
+    public static String takePendingCookies(Context ctx, int slot) {
+        File f = pendingCookiesFile(ctx, slot);
+        if (!f.exists()) return null;
+        String v = readText(f);
+        f.delete();
+        return v;
+    }
+
     public static String[] allSlotVpsAssignments(Context ctx) {
         Properties p = loadSettings(ctx);
         String[] out = new String[SLOT_COUNT + 1];
@@ -245,6 +337,9 @@ public final class Store {
      *  "none" bebas, profil khusus harus profil itu yang terhubung,
      *  bersama memakai tunnel bersama / VPN sistem. */
     public static boolean isTunnelActiveForSlot(Context ctx, int slot) {
+        String manual = slotAccountProxy(ctx, slot);
+        if (!manual.isEmpty()
+                && !"direct".equalsIgnoreCase(manual.trim())) return true;
         String a = slotVpsAssignment(ctx, slot);
         if ("none".equals(a)) return true;
         if (!a.isEmpty()) return VpsTunnel.isProfileActive(ctx, a) || isSystemVpn(ctx);
@@ -551,13 +646,16 @@ public final class Store {
         Properties p = loadSettings(ctx);
         String[] keys = {"name_", "nameAuto_", "color_", "fav_", "group_",
                 "groupColor_", "platform_", "token_", "tokenPct_",
-                "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_", "usageSource_", "vps_"};
+                "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_", "usageSource_", "vps_",
+                "note_", "tz_", "proxy_"};
         for (String k : keys) p.remove(k + slot);
         saveSettings(ctx, p);
         File avatar = avatarFile(ctx, slot);
         if (avatar.exists()) avatar.delete();
         File last = new File(stateDir(ctx), "slot" + slot + "_last.txt");
         if (last.exists()) last.delete();
+        File cookies = pendingCookiesFile(ctx, slot);
+        if (cookies.exists()) cookies.delete();
         File bcast = new File(stateDir(ctx), "slot" + slot + "_bcast.txt");
         if (bcast.exists()) bcast.delete();
         writeText(resetMarkerFile(ctx, slot),
@@ -1047,6 +1145,15 @@ public final class Store {
             if (tokenPct >= 0) o.put("tokenPercent", tokenPct);
             String vps = p.getProperty("vps_" + i);
             if (vps != null && !vps.isEmpty()) o.put("vps", vps);
+            String note = p.getProperty("note_" + i);
+            if (note != null && !note.isEmpty()) o.put("note", note);
+            String tz = p.getProperty("tz_" + i);
+            if (tz != null && !tz.isEmpty()) o.put("timezone", tz);
+            String proxy = p.getProperty("proxy_" + i);
+            if (proxy != null && !proxy.isEmpty()) {
+                // Kredensial proxy TIDAK ikut backup (disamarkan).
+                o.put("accountProxy", AccountProxyRelay.masked(proxy));
+            }
             if (o.length() > 1) slots.put(o);
         }
         root.put("slots", slots);
@@ -1086,6 +1193,8 @@ public final class Store {
                     || k.startsWith("group_") || k.startsWith("groupColor_")
                     || k.startsWith("platform_") || k.startsWith("token_")
                     || k.startsWith("tokenPct_") || k.startsWith("vps_")
+                    || k.startsWith("note_") || k.startsWith("tz_")
+                    || k.startsWith("proxy_")
                     || k.startsWith("template_") || k.equals("theme")) {
                 remove.add(k);
             }
@@ -1136,6 +1245,17 @@ public final class Store {
                 }
                 String vps = o.optString("vps", "");
                 if (!vps.isEmpty()) p.setProperty("vps_" + slot, vps);
+                String note = o.optString("note", "");
+                if (!note.isEmpty()) p.setProperty("note_" + slot, note);
+                String tz = o.optString("timezone", "");
+                if (!tz.isEmpty()) p.setProperty("tz_" + slot, tz);
+                String proxy = o.optString("accountProxy", "");
+                // Proxy tersamar dari backup tidak dipulihkan sebagai
+                // proxy aktif (kredensialnya memang tidak ikut).
+                if (!proxy.isEmpty() && !proxy.contains("***")
+                        && AccountProxyRelay.parse(proxy) != null) {
+                    p.setProperty("proxy_" + slot, proxy);
+                }
             }
         }
         JSONArray tpls = root.optJSONArray("templates");

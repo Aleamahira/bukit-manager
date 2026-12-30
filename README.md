@@ -12,6 +12,58 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.2
+
+- **Reshuffle otomatis dari slot Muse** — server config gratis bisa
+  lolos uji endpoint tetapi tidak stabil untuk sesi Muse sungguhan
+  (halaman "Ada masalah / Coba lagi", atau cangkang chat kosong:
+  kotak "Kirim pesan" ada tetapi isi percakapan tidak termuat).
+  Bila slot Muse menampilkan halaman error asli (deteksi ketat
+  1.3.1) atau cangkang kosong pada dua pemeriksaan berjarak 12 detik
+  saat tunnel aktif, aplikasi otomatis mengacak config berikutnya
+  (maks. 8 percobaan lintas negara, cooldown 45 detik antar pemicu
+  dari slot), menghubungkannya, dan kembali ke slot itu sendiri
+  setelah tunnel baru lolos uji — tanpa harus ke tab VPS manual.
+  Percakapan baru yang sehat (sapaan + saran) dan riwayat yang
+  termuat tidak ikut terpicu. Bila 8 config gagal semua, rantai
+  berhenti dengan pesan jelas di tab VPS. Slot berprofil khusus:
+  config baru menjadi profil slot itu.
+- **Kuota Muse di kartu dashboard** — hook kuota kini dipasang
+  sejak document-start (sebelum script halaman jalan; sebelumnya
+  terlambat sehingga respons kuota awal terlewat), mengintersep
+  fetch/XHR, pesan WebSocket sesi, dan cache local/sessionStorage.
+  Field yang dikenali diperluas: persen terpakai/sisa berbagai nama,
+  fraksi 0-1, pasangan used/total berkonteks kuota. Angka yang
+  terbaca tersimpan dan tampil "Kuota Muse sisa N%" di kartu
+  dashboard maupun chip slot. Bila belum terbaca, kartu slot Muse
+  yang pernah dibuka menampilkan "Kuota belum terbaca • buka slot"
+  dan dialog Edit memberi petunjuk membuka menu
+  profil/pengaturan/langganan Muse. Tanpa angka karangan.
+- **Pilihan akun ala Muse Switcher** di dialog Edit slot:
+  Account Alias, Note (tampil ringkas di kartu), Lock Timezone
+  (Ikuti sistem, Los Angeles, New York, London, Berlin, Singapore,
+  Seoul, Tokyo, Hong Kong, Taipei, Shanghai, Ho Chi Minh, Kolkata,
+  UTC — diterapkan ke Intl/Date halaman sejak document-start),
+  Account Proxy manual per slot (HTTP/HTTPS/SOCKS5 ber-auth, chip
+  Direct / Clash 7890 / v2ray 10808, relay loopback lokal untuk
+  auth, didahulukan atas profil VPS), dan Paste Cookies (header /
+  Netscape / JSON, diterapkan ke sesi slot saat dibuka, tidak
+  ditampilkan lagi, tidak ikut backup). Note/timezone ikut backup;
+  kredensial proxy disamarkan di backup; semua terhapus saat reset.
+
+## Baru di 1.3.1
+
+- **Toast palsu "Muse menolak server VPS ini" diperbaiki** — deteksi
+  halaman error Muse diperketat: halaman harus pendek, memuat tombol
+  "Coba lagi", dan tidak memuat kotak chat/sidebar obrolan. Frasa
+  "Ada masalah" di isi percakapan yang termuat normal tidak lagi
+  memicu peringatan.
+- **Penangkapan kuota asli diperluas** — hook dipasang sejak halaman
+  mulai dimuat, semua kunci localStorage berbau kuota/usage/plan
+  dipindai berkala, field persen yang dikenali lebih banyak, dan
+  respons JSON `/api/` halaman Muse sendiri ikut dibaca. Tetap tanpa
+  permintaan tambahan dan tanpa angka karangan.
+
 ## Baru di 1.3.0
 
 - **VPS per slot** (ide proxy per akun dari

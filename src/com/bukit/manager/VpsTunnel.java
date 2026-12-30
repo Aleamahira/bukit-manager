@@ -603,6 +603,40 @@ public final class VpsTunnel {
                 done.run();
                 return;
             }
+            // Account Proxy manual per slot (1.3.2) didahulukan atas
+            // penetapan VPS/tunnel bersama. "direct" = tanpa proxy.
+            // Ber-auth/SOCKS5 lewat relay loopback lokal karena
+            // ProxyConfig tidak mendukung kredensial.
+            if (slot > 0) {
+                String manual = Store.slotAccountProxy(ctx, slot);
+                AccountProxyRelay.Spec spec =
+                        AccountProxyRelay.parse(manual);
+                if (spec != null) {
+                    if (spec.direct) {
+                        ProxyController.getInstance()
+                                .clearProxyOverride(MAIN_EXECUTOR, done);
+                        return;
+                    }
+                    String rule;
+                    if (spec.hasAuth() || spec.scheme.startsWith("socks")) {
+                        int relayPort = AccountProxyRelay
+                                .ensureRunning(slot, manual);
+                        if (relayPort <= 0) { done.run(); return; }
+                        rule = "http://127.0.0.1:" + relayPort;
+                    } else {
+                        rule = spec.scheme + "://" + spec.host
+                                + ":" + spec.port;
+                    }
+                    ProxyConfig manualConfig = new ProxyConfig.Builder()
+                            .addProxyRule(rule)
+                            .addBypassRule("127.0.0.1")
+                            .addBypassRule("localhost")
+                            .build();
+                    ProxyController.getInstance().setProxyOverride(
+                            manualConfig, MAIN_EXECUTOR, done);
+                    return;
+                }
+            }
             // Proxy HANYA dipasang bila tunnel terbukti aktif
             // (terhubung + heartbeat segar). Keadaan lama/mati tidak
             // boleh menunjuk port mati — itu yang membuat slot putih.

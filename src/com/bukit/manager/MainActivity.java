@@ -79,6 +79,16 @@ public class MainActivity extends Activity {
     private String lastHandledTunnelError = "";
     private long lastHandledTunnelErrorAt = 0;
     private boolean autoReshuffleInFlight = false;
+    // Reshuffle otomatis dipicu slot Muse (1.3.2): slot yang harus
+    // dibuka lagi setelah tunnel baru lolos uji, dan profil yang
+    // sedang ditunggu keberhasilannya.
+    public static final String EXTRA_AUTO_RESHUFFLE_SLOT =
+            "auto_reshuffle_slot";
+    public static final String EXTRA_AUTO_RESHUFFLE_REASON =
+            "auto_reshuffle_reason";
+    private int autoReshuffleReturnSlot = 0;
+    private String autoReshufflePendingProfileId = "";
+    private long autoReshuffleChainStartedAt = 0;
     private EditText vpsNameBox;
     private EditText vpsImportBox;
     private TextView vpsFetchStatus;
@@ -106,6 +116,45 @@ public class MainActivity extends Activity {
         VpsTunnel.applyWebViewProxy(this);
         buildUi();
         UpdateCheck.checkQuietly(this);
+        handleAutoReshuffleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAutoReshuffleIntent(intent);
+    }
+
+    /**
+     * Slot Muse melaporkan halaman error asli / cangkang chat kosong
+     * saat tunnel aktif (1.3.2): mulai rantai reshuffle otomatis di
+     * sini (jendela pemeriksaan Serendib butuh activity depan), lalu
+     * kembali ke slot itu sendiri setelah tunnel baru lolos uji.
+     * Rantai yang sama dibatasi maks. 8 percobaan; pemicu baru hanya
+     * mereset hitungan bila rantai lama sudah lama selesai/berhenti.
+     */
+    private void handleAutoReshuffleIntent(Intent intent) {
+        if (intent == null) return;
+        int slot = intent.getIntExtra(EXTRA_AUTO_RESHUFFLE_SLOT, 0);
+        if (slot <= 0) return;
+        intent.removeExtra(EXTRA_AUTO_RESHUFFLE_SLOT);
+        String reason = intent.getStringExtra(EXTRA_AUTO_RESHUFFLE_REASON);
+        autoReshuffleReturnSlot = slot;
+        long now = System.currentTimeMillis();
+        if (!autoReshuffleInFlight
+                && now - autoReshuffleChainStartedAt > 10 * 60 * 1000L) {
+            autoReshuffleTries = 0;
+            autoReshuffleChainStartedAt = now;
+        }
+        showTab(2);
+        if (vpsFetchStatus != null) {
+            vpsFetchStatus.setText("Slot " + slot + ": "
+                    + (reason == null ? "Muse gagal lewat server ini"
+                            : reason)
+                    + ". Mengacak config lain otomatis\u2026");
+        }
+        if (!autoReshuffleInFlight) startAutoReshuffle();
     }
 
     @Override
@@ -747,6 +796,7 @@ public class MainActivity extends Activity {
         private final long[] last = Store.allLastOpened(MainActivity.this);
         private final boolean[] favs = Store.allFavorites(MainActivity.this);
         private final String[] groups = Store.allGroups(MainActivity.this);
+        private final String[] notes = Store.allNotes(MainActivity.this);
         private final String[] vpsAssign = Store.allSlotVpsAssignments(MainActivity.this);
         private final java.util.Map<String, String> vpsNames = loadVpsNames();
         private final int[] groupColors = Store.allGroupColorIndexes(MainActivity.this);
@@ -900,6 +950,14 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(MainActivity.this, 5));
                 barLp.topMargin = Ui.dp(MainActivity.this, 4);
                 card.addView(bar, barLp);
+                h.note = Ui.text(MainActivity.this, "", 10, theme.textMuted, false);
+                h.note.setSingleLine(true);
+                h.note.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                noteLp.topMargin = Ui.dp(MainActivity.this, 2);
+                card.addView(h.note, noteLp);
                 h.vps = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
                 LinearLayout.LayoutParams vpsLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -975,8 +1033,19 @@ public class MainActivity extends Activity {
             } else if (pagePct >= 0) {
                 h.token.setText("Token terpakai " + pagePct + "% (halaman)");
                 pct = pagePct;
+            } else if (platforms[slot] == Store.PLATFORM_MUSE
+                    && last[slot] > 0) {
+                // Kuota belum pernah terbaca dari sesi slot ini:
+                // beri petunjuk cara memicunya, bukan sekadar strip.
+                h.token.setText("Kuota belum terbaca \u2022 buka slot");
             } else {
                 h.token.setText("Sisa token \u2014");
+            }
+            if (notes[slot] != null && !notes[slot].isEmpty()) {
+                h.note.setVisibility(View.VISIBLE);
+                h.note.setText("\uD83D\uDCDD " + notes[slot]);
+            } else {
+                h.note.setVisibility(View.GONE);
             }
             String va = vpsAssign[slot];
             if (va == null || va.isEmpty()) {
@@ -1003,7 +1072,7 @@ public class MainActivity extends Activity {
         }
 
         private class Holder {
-            TextView avatar, name, status, slotLabel, chip, star, menu, token, vps;
+            TextView avatar, name, status, slotLabel, chip, star, menu, token, vps, note;
             ImageView avatarPhoto;
             FrameLayout tokenBar;
             View tokenFill;
@@ -1052,6 +1121,35 @@ public class MainActivity extends Activity {
                     // dedupe hanya untuk broadcast ganda <5 detik, dan
                     // setiap kegagalan rantai memanggil percobaan
                     // berikutnya sampai batas 8.
+                    // Tunnel baru lolos uji setelah reshuffle dari slot:
+                    // kembali ke slot itu sendiri, slot memuat ulang
+                    // lewat proxy baru (broadcast PROXY_CHANGED).
+                    String returnAssign = autoReshuffleReturnSlot > 0
+                            ? Store.slotVpsAssignment(MainActivity.this,
+                                    autoReshuffleReturnSlot) : "";
+                    boolean returnReady = autoReshuffleReturnSlot > 0
+                            && !autoReshuffleInFlight
+                            && !autoReshufflePendingProfileId.isEmpty()
+                            && (!returnAssign.isEmpty()
+                                    && !"none".equals(returnAssign)
+                                    ? VpsTunnel.isProfileActive(
+                                            MainActivity.this,
+                                            autoReshufflePendingProfileId)
+                                    : VpsTunnel.isActive(
+                                            MainActivity.this));
+                    if (returnReady) {
+                        int slot = autoReshuffleReturnSlot;
+                        autoReshuffleReturnSlot = 0;
+                        autoReshufflePendingProfileId = "";
+                        autoReshuffleTries = 0;
+                        Toast.makeText(MainActivity.this,
+                                "Tunnel baru terhubung. Kembali ke slot "
+                                        + slot + "\u2026",
+                                Toast.LENGTH_LONG).show();
+                        new android.os.Handler(
+                                android.os.Looper.getMainLooper())
+                                .postDelayed(() -> openSlot(slot), 800);
+                    }
                     long now = System.currentTimeMillis();
                     boolean duplicateBroadcast = museFail
                             && error.equals(lastHandledTunnelError)
@@ -1075,12 +1173,14 @@ public class MainActivity extends Activity {
     private void startAutoReshuffle() {
         if (autoReshuffleTries >= 8) {
             autoReshuffleInFlight = false;
-            if (vpsFetchStatus != null) {
-                vpsFetchStatus.setText("Reshuffle otomatis berhenti: "
-                        + "8 config sudah dicoba dan Muse belum lolos. "
-                        + "Ketuk Acak / Reshuffle untuk mencoba lagi, "
-                        + "atau salin diagnostik.");
-            }
+            autoReshuffleReturnSlot = 0;
+            autoReshufflePendingProfileId = "";
+            String stop = "Reshuffle otomatis berhenti: "
+                    + "8 config sudah dicoba dan Muse belum lolos. "
+                    + "Ketuk Acak / Reshuffle untuk mencoba lagi, "
+                    + "atau salin diagnostik.";
+            if (vpsFetchStatus != null) vpsFetchStatus.setText(stop);
+            Toast.makeText(this, stop, Toast.LENGTH_LONG).show();
             return;
         }
         if (vpsNameBox == null || vpsImportBox == null
@@ -1569,6 +1669,8 @@ public class MainActivity extends Activity {
                 lastHandledTunnelError = "";
                 lastHandledTunnelErrorAt = 0;
                 autoReshuffleInFlight = false;
+                autoReshuffleReturnSlot = 0;
+                autoReshufflePendingProfileId = "";
                 Toast.makeText(this, "Menghubungkan \u201C" + profile.name
                         + "\u201D\u2026 menguji IP keluar + Muse.",
                         Toast.LENGTH_LONG).show();
@@ -1814,8 +1916,27 @@ public class MainActivity extends Activity {
                                                 + existing.name
                                                 + " — menguji Muse…");
                                         autoReshuffleInFlight = false;
-                                        VpsTunnelService.connect(this,
-                                                existing.id);
+                                        autoReshufflePendingProfileId =
+                                                existing.id;
+                                        // Slot berprofil khusus: config
+                                        // baru menjadi profil slot itu
+                                        // dan dihubungkan sebagai
+                                        // instance sendiri.
+                                        String assign = autoReshuffleReturnSlot > 0
+                                                ? Store.slotVpsAssignment(this,
+                                                        autoReshuffleReturnSlot)
+                                                : "";
+                                        if (!assign.isEmpty()
+                                                && !"none".equals(assign)) {
+                                            Store.setSlotVpsAssignment(this,
+                                                    autoReshuffleReturnSlot,
+                                                    existing.id);
+                                            VpsTunnelService.connectProfile(
+                                                    this, existing.id);
+                                        } else {
+                                            VpsTunnelService.connect(this,
+                                                    existing.id);
+                                        }
                                     } catch (Exception e) {
                                         status.setText("Gagal menyimpan/"
                                                 + "menghubungkan config "

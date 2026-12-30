@@ -496,13 +496,50 @@ public final class Ui {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(ctx, 20), dp(ctx, 6), dp(ctx, 20), dp(ctx, 4));
 
-        TextView nameLabel = text(ctx, "Nama akun", 13, th.textMuted, true);
+        TextView nameLabel = text(ctx, "Account Alias (nama akun)", 13, th.textMuted, true);
         box.addView(nameLabel);
         EditText nameInput = input(ctx, th, "Contoh: Muse 1 / Kerja 1");
         nameInput.setText(Store.slotName(ctx, slot));
         nameInput.setSelectAllOnFocus(true);
         nameInput.setSingleLine(true);
         box.addView(nameInput, topMargin(ctx, 6));
+
+        // Note (opsional) ala Muse Switcher (1.3.2).
+        TextView noteLabel = text(ctx, "Note (opsional)", 13,
+                th.textMuted, true);
+        box.addView(noteLabel, topMargin(ctx, 12));
+        EditText noteInput = input(ctx, th,
+                "Catatan bebas untuk akun ini");
+        noteInput.setText(Store.slotNote(ctx, slot));
+        noteInput.setSingleLine(true);
+        box.addView(noteInput, topMargin(ctx, 6));
+
+        // Lock Timezone (opsional) ala Muse Switcher (1.3.2).
+        TextView tzLabel = text(ctx, "Lock Timezone (opsional)", 13,
+                th.textMuted, true);
+        box.addView(tzLabel, topMargin(ctx, 12));
+        final String[] chosenTz = {Store.slotTimezone(ctx, slot)};
+        Button tzBtn = pillButton(ctx, "", th.sagePale, th.text);
+        tzBtn.setTextSize(12);
+        Runnable refreshTz = () -> {
+            String label = Store.TIMEZONE_LABELS[0];
+            for (int i = 0; i < Store.TIMEZONE_IDS.length; i++) {
+                if (Store.TIMEZONE_IDS[i].equals(chosenTz[0])) {
+                    label = Store.TIMEZONE_LABELS[i];
+                }
+            }
+            tzBtn.setText(label + "  \u25BE");
+        };
+        refreshTz.run();
+        tzBtn.setOnClickListener(v -> showThemedMenu(ctx,
+                "Lock Timezone", null,
+                java.util.Arrays.asList(Store.TIMEZONE_LABELS), null,
+                which -> {
+                    chosenTz[0] = Store.TIMEZONE_IDS[which];
+                    refreshTz.run();
+                }));
+        box.addView(tzBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 42)));
 
         CheckBox favBox = new CheckBox(ctx);
         favBox.setText("★  Tandai sebagai favorit");
@@ -591,6 +628,14 @@ public final class Ui {
                 + "angka halaman itu; bila tidak ada, chip menampilkan perkiraan "
                 + "token percakapan yang terlihat (bukan sisa kuota). Isi manual "
                 + "di sini selalu didahulukan. Kosongkan bila tidak tahu.";
+        if (Store.slotPlatform(ctx, slot) == Store.PLATFORM_MUSE
+                && Store.usagePercent(ctx, slot) < 0) {
+            tokenHelp += "\nKuota Muse belum terbaca untuk slot ini. "
+                    + "Buka slotnya, tunggu halaman termuat, lalu buka "
+                    + "menu profil/pengaturan/langganan di Muse agar "
+                    + "halaman memuat data kuotanya; angka aslinya akan "
+                    + "tampil di kartu dashboard dan chip slot.";
+        }
         if (!usage.isEmpty()) {
             tokenHelp += "\nTerakhir terlihat di halaman slot: " + usage;
         }
@@ -669,6 +714,54 @@ public final class Ui {
                         + "dihubungkan otomatis saat disimpan.",
                 11, th.textMuted, false), topMargin(ctx, 6));
 
+        // Account Proxy manual (opsional) ala Muse Switcher (1.3.2).
+        TextView proxyLabel = text(ctx, "Account Proxy (opsional)", 13,
+                th.textMuted, true);
+        box.addView(proxyLabel, topMargin(ctx, 16));
+        final String existingProxy = Store.slotAccountProxy(ctx, slot);
+        final String maskedProxy = AccountProxyRelay.masked(existingProxy);
+        EditText proxyInput = input(ctx, th,
+                "http://user:pass@host:port / socks5://host:port");
+        proxyInput.setText(maskedProxy);
+        proxyInput.setSingleLine(true);
+        box.addView(proxyInput, topMargin(ctx, 6));
+        LinearLayout chipRow = new LinearLayout(ctx);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] chips = {{"Direct", "direct"},
+                {"Clash 7890", "http://127.0.0.1:7890"},
+                {"v2ray 10808", "socks5://127.0.0.1:10808"}};
+        for (String[] chip : chips) {
+            Button b = pillButton(ctx, chip[0], th.sagePale, th.text);
+            b.setTextSize(11);
+            b.setOnClickListener(v -> proxyInput.setText(chip[1]));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    0, dp(ctx, 38), 1f);
+            clp.rightMargin = dp(ctx, 6);
+            chipRow.addView(b, clp);
+        }
+        box.addView(chipRow, topMargin(ctx, 6));
+        box.addView(text(ctx,
+                "Proxy manual khusus slot ini (HTTP/HTTPS/SOCKS5, boleh "
+                        + "ber-auth) didahulukan atas profil VPS/tunnel "
+                        + "bersama. Kosongkan untuk ikut penetapan VPS. "
+                        + "Kredensial tidak ikut backup (disamarkan).",
+                11, th.textMuted, false), topMargin(ctx, 6));
+
+        // Paste Cookies (opsional) ala Muse Switcher (1.3.2).
+        TextView cookieLabel = text(ctx, "Paste Cookies (opsional)", 13,
+                th.textMuted, true);
+        box.addView(cookieLabel, topMargin(ctx, 16));
+        EditText cookieInput = input(ctx, th,
+                "Tempel cookie di sini (nama=nilai; ...)");
+        cookieInput.setMinLines(2);
+        cookieInput.setGravity(android.view.Gravity.TOP);
+        box.addView(cookieInput, topMargin(ctx, 6));
+        box.addView(text(ctx,
+                "Hanya tempel cookie akunmu sendiri. Cookie diterapkan "
+                        + "ke sesi slot ini saat slot dibuka, tidak "
+                        + "ditampilkan lagi, dan tidak ikut backup.",
+                11, th.textMuted, false), topMargin(ctx, 6));
+
         // Hapus / reset profil slot ini (semua platform).
         TextView resetLabel = text(ctx, "Hapus profil", 13, dangerColor(th), true);
         box.addView(resetLabel, topMargin(ctx, 20));
@@ -700,6 +793,28 @@ public final class Ui {
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Simpan", (d, w) -> {
                     Store.setSlotName(ctx, slot, nameInput.getText().toString());
+                    Store.setSlotNote(ctx, slot, noteInput.getText().toString());
+                    Store.setSlotTimezone(ctx, slot, chosenTz[0]);
+                    String proxyText = proxyInput.getText().toString().trim();
+                    if (proxyText.equals(maskedProxy)) {
+                        // Tidak diubah: pertahankan proxy + kredensial lama.
+                    } else if (proxyText.isEmpty()) {
+                        Store.setSlotAccountProxy(ctx, slot, "");
+                    } else if (AccountProxyRelay.parse(proxyText) != null) {
+                        Store.setSlotAccountProxy(ctx, slot, proxyText);
+                    } else {
+                        Toast.makeText(ctx,
+                                "Account Proxy tidak valid, tidak disimpan. "
+                                        + "Format: http://user:pass@host:port",
+                                Toast.LENGTH_LONG).show();
+                    }
+                    String cookieText = cookieInput.getText().toString();
+                    if (!cookieText.trim().isEmpty()) {
+                        Store.savePendingCookies(ctx, slot, cookieText);
+                        Toast.makeText(ctx,
+                                "Cookie akan diterapkan saat slot dibuka",
+                                Toast.LENGTH_LONG).show();
+                    }
                     Store.setFavorite(ctx, slot, favBox.isChecked());
                     Store.setSlotGroup(ctx, slot, groupInput.getText().toString(),
                             chosenGroupColor[0]);
