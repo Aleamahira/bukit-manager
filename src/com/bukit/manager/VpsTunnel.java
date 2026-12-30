@@ -993,7 +993,18 @@ public final class VpsTunnel {
         try {
             controller.startLoop(config, -1);
         } catch (Throwable t) {
-            throw new Exception("Core Xray gagal start: " + rootMessage(t));
+            String msg = rootMessage(t);
+            // Config ditolak core (mis. allowInsecure config lama):
+            // tandai dilewati agar reshuffle lanjut ke config
+            // berikutnya, bukan berhenti gagal start berulang.
+            if (msg != null && (msg.contains("config error")
+                    || msg.contains("allowInsecure"))) {
+                throw new Exception(XrayConfig.CONFIG_SKIP_PREFIX
+                        + "Core Xray menolak config ini: " + msg
+                        + " Config dilewati, reshuffle ke config "
+                        + "berikutnya.");
+            }
+            throw new Exception("Core Xray gagal start: " + msg);
         }
         controllers.put(profile.id, controller);
         ports.put(profile.id, port);

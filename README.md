@@ -12,6 +12,24 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.14
+
+- **allowInsecure tidak ditulis lagi** — core Xray 26.12.22
+  menghapus fitur `allowInsecure`, sehingga config TLS yang
+  memintanya (mis. VLESS India dari Serendib) membuat core gagal
+  start: "Failed to build TLS config. The feature
+  \"allowInsecure\" has been removed...". Generator sekarang
+  menerjemahkannya ke mekanisme baru: `pinnedPeerCertSha256`
+  (pcs) bila tautan membawanya, atau `verifyPeerCertByName`
+  (vcn) memakai SNI/host config. Parser membaca parameter
+  `insecure`/`allowInsecure`/`pcs`/`vcn` dari tautan VMess/VLESS.
+- **Config yang tidak bisa diverifikasi dilewati** — config TLS
+  allowInsecure tanpa nama sertifikat (SNI/host hanya IP) dan
+  tanpa pcs tidak lagi gagal start berulang: config itu dilewati
+  dengan alasan jelas di riwayat percobaan dan reshuffle otomatis
+  lanjut ke config berikutnya sampai ada yang start-nya lolos.
+  Config lama tersimpan yang memicu error ini ikut tertangani.
+
 ## Baru di 1.3.13
 
 - **Account Proxy dihapus total** — kolom, chip Direct/Clash/

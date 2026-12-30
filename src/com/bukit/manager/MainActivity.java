@@ -1317,7 +1317,9 @@ public class MainActivity extends Activity {
                                 Toast.LENGTH_LONG).show();
                     }
                     boolean museFail = error != null
-                            && error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX);
+                            && (error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX)
+                            || error.startsWith(
+                                    XrayConfig.CONFIG_SKIP_PREFIX));
                     // 1.3.11: broadcast progres menghubungkan tiba
                     // berkali-kali; membangun ulang halaman VPS tiap
                     // broadcast membebani UI. Gabungkan rebuild

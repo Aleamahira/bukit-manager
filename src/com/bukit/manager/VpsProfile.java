@@ -59,6 +59,8 @@ public final class VpsProfile {
     public String headerType = "";  // tcp header type (http)
     public String mode = "";        // xhttp mode
     public boolean allowInsecure = false;
+    public String pinnedPeerCertSha256 = ""; // pcs (pengganti allowInsecure)
+    public String verifyPeerCertByName = ""; // vcn (pengganti allowInsecure)
     public String link = "";          // tautan asli (rahasia, terenkripsi saat disimpan)
 
     /**
@@ -211,8 +213,7 @@ public final class VpsProfile {
         p.encryption = decode(q.get("encryption"));
         p.headerType = decode(q.get("headertype"));
         p.mode = decode(q.get("mode"));
-        p.allowInsecure = "1".equals(q.get("allowinsecure"))
-                || "true".equalsIgnoreCase(decode(q.get("allowinsecure")));
+        parseTlsVerify(p, q);
         p.name = decode(uri.getFragment());
         validate(p);
         if (p.name.isEmpty()) p.name = "VLESS " + p.host;
@@ -246,7 +247,7 @@ public final class VpsProfile {
             p.cipher = decode(q.get("scy"));
             p.headerType = decode(q.get("headertype"));
             p.mode = decode(q.get("mode"));
-            p.allowInsecure = "1".equals(q.get("allowinsecure"));
+            parseTlsVerify(p, q);
             try { p.alterId = Integer.parseInt(decode(q.get("aid"))); }
             catch (Exception ignored) { }
             p.name = decode(uri.getFragment());
@@ -289,11 +290,33 @@ public final class VpsProfile {
             p.headerType = o.optString("type", "").trim().toLowerCase();
             p.fingerprint = o.optString("fp", "").trim();
             p.alpn = o.optString("alpn", "").trim();
-            p.allowInsecure = o.optBoolean("allowInsecure", false);
+            p.allowInsecure = o.optBoolean("allowInsecure", false)
+                    || o.optBoolean("insecure", false)
+                    || "1".equals(o.optString("insecure", ""));
+            p.pinnedPeerCertSha256 = o.optString("pcs",
+                    o.optString("pinnedPeerCertSha256", "")).trim();
+            p.verifyPeerCertByName = o.optString("vcn",
+                    o.optString("verifyPeerCertByName", "")).trim();
         }
         validate(p);
         if (p.name.isEmpty()) p.name = "VMess " + p.host;
         return p;
+    }
+
+    private static boolean truthy(String v) {
+        if (v == null) return false;
+        v = decode(v);
+        return "1".equals(v) || "true".equalsIgnoreCase(v);
+    }
+
+    /** Baca insecure/allowInsecure + pcs/vcn dari query tautan (1.3.14). */
+    private static void parseTlsVerify(VpsProfile p, Map<String, String> q) {
+        p.allowInsecure = truthy(q.get("allowinsecure"))
+                || truthy(q.get("insecure"));
+        p.pinnedPeerCertSha256 = decode(first(q, "pcs",
+                "pinnedpeercertsha256"));
+        p.verifyPeerCertByName = decode(first(q, "vcn",
+                "verifypeercertbyname"));
     }
 
     private static void validate(VpsProfile p) throws Exception {
@@ -441,6 +464,10 @@ public final class VpsProfile {
                     p.headerType = o.optString("headerType", "");
                     p.mode = o.optString("mode", "");
                     p.allowInsecure = o.optBoolean("allowInsecure", false);
+                    p.pinnedPeerCertSha256 =
+                            o.optString("pinnedPeerCertSha256", "");
+                    p.verifyPeerCertByName =
+                            o.optString("verifyPeerCertByName", "");
                     data.profiles.add(p);
                 }
             }
@@ -481,6 +508,8 @@ public final class VpsProfile {
             o.put("headerType", p.headerType);
             o.put("mode", p.mode);
             o.put("allowInsecure", p.allowInsecure);
+            o.put("pinnedPeerCertSha256", p.pinnedPeerCertSha256);
+            o.put("verifyPeerCertByName", p.verifyPeerCertByName);
             arr.put(o);
         }
         root.put("profiles", arr);

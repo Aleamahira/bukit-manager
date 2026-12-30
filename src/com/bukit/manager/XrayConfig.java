@@ -13,6 +13,21 @@ public final class XrayConfig {
     public static final int HTTP_PORT = 18080;
     public static final int SOCKS_PORT = 18081;
 
+    /** Config tidak bisa dipakai core: lewati + reshuffle (1.3.14). */
+    public static final String CONFIG_SKIP_PREFIX = "CONFIG_DILEWATI: ";
+
+    private static String firstHostname(String... values) {
+        for (String v : values) {
+            if (v == null) continue;
+            String s = v.trim();
+            if (s.isEmpty() || s.contains(":")
+                    || s.matches("[0-9.]+")) continue;
+            if (s.matches("[A-Za-z0-9.-]+") && s.contains(".")
+                    && s.matches(".*[A-Za-z].*")) return s;
+        }
+        return "";
+    }
+
     private XrayConfig() {
     }
 
@@ -157,7 +172,29 @@ public final class XrayConfig {
             String serverName = !p.sni.isEmpty() ? p.sni
                     : (!p.hostHeader.isEmpty() ? p.hostHeader : p.host);
             tls.put("serverName", serverName);
-            tls.put("allowInsecure", p.allowInsecure);
+            // Core 26.12.22 menghapus allowInsecure: menulisnya
+            // membuat core gagal start. Terjemahkan
+            // ke pcs/vcn; tanpa nama yang bisa diverifikasi dan
+            // tanpa pin, config dilewati agar reshuffle lanjut.
+            if (!p.pinnedPeerCertSha256.isEmpty()) {
+                tls.put("pinnedPeerCertSha256", p.pinnedPeerCertSha256);
+            }
+            String vcn = p.verifyPeerCertByName;
+            if (vcn.isEmpty() && p.allowInsecure
+                    && p.pinnedPeerCertSha256.isEmpty()) {
+                vcn = firstHostname(p.sni, p.hostHeader, p.host);
+                if (vcn.isEmpty()) {
+                    throw new Exception(CONFIG_SKIP_PREFIX
+                            + "Config TLS ini meminta allowInsecure "
+                            + "tetapi tidak ada nama sertifikat "
+                            + "(SNI/host) yang bisa diverifikasi "
+                            + "(vcn) dan tidak ada "
+                            + "pinnedPeerCertSha256 (pcs); config "
+                            + "dilewati, reshuffle ke config "
+                            + "berikutnya.");
+                }
+            }
+            if (!vcn.isEmpty()) tls.put("verifyPeerCertByName", vcn);
             if (!p.fingerprint.isEmpty()) tls.put("fingerprint", p.fingerprint);
             if (!p.alpn.isEmpty()) {
                 JSONArray alpn = new JSONArray();
