@@ -429,6 +429,96 @@ public final class VpsTunnel {
     }
 
     /**
+     * Port mati fail-closed (1.3.15): slot yang butuh tunnel tetapi
+     * tunnelnya belum sehat diarahkan ke port loopback ini yang
+     * tidak ada pendengarnya, BUKAN dicabut proxynya. Mencabut
+     * proxy = WebView jatuh ke koneksi langsung dan IP asli
+     * bocor; port mati = halaman/subresource/websocket gagal
+     * tertahan sampai tunnel sehat lagi.
+     */
+    public static final int BLOCK_PORT = 18099;
+
+    /** Slot ini fail-closed (ikut bersama/profil khusus/video bersih)? */
+    public static boolean failClosedForSlot(Context ctx, int slot) {
+        return slot > 0 && FailClosed.requiresTunnel(
+                Store.slotVpsAssignment(ctx, slot));
+    }
+
+    /** Tunnel slot ini sehat terbukti (port proxy + IP terverifikasi)? */
+    public static boolean tunnelHealthyForSlot(Context ctx, int slot) {
+        return slotProxyPort(ctx, slot) > 0;
+    }
+
+    /** Slot ini harus ditahan sekarang (fail-closed, belum sehat)? */
+    public static boolean slotBlocked(Context ctx, int slot) {
+        return slot > 0 && FailClosed.blocks(
+                Store.slotVpsAssignment(ctx, slot),
+                tunnelHealthyForSlot(ctx, slot));
+    }
+
+    /** Info tunnel slot untuk pill IP + dialog status (1.3.15). */
+    public static final class SlotTunnelInfo {
+        public String assignment = "";
+        public boolean healthy = false;
+        public int port = 0;
+        public String exitIp = "";
+        public String profileName = "";
+        public String phase = "idle";
+        public String lastError = "";
+        public String progress = "";
+    }
+
+    public static SlotTunnelInfo slotTunnelInfo(Context ctx, int slot) {
+        SlotTunnelInfo info = new SlotTunnelInfo();
+        info.assignment = Store.slotVpsAssignment(ctx, slot);
+        info.port = slotProxyPort(ctx, slot);
+        info.healthy = info.port > 0;
+        State s = readState(ctx);
+        long now = System.currentTimeMillis();
+        info.phase = s.phase;
+        info.lastError = s.lastError;
+        info.progress = s.progress;
+        // IP/nama dari entri sehat yang portnya sama dengan yang
+        // benar-benar dipakai halaman slot ini (jalur yang sama),
+        // bukan sekadar IP tunnel bersama di file keadaan.
+        if (info.healthy) {
+            java.util.Iterator<String> it = s.profiles.keys();
+            while (it.hasNext()) {
+                String id = it.next();
+                JSONObject e = s.profiles.optJSONObject(id);
+                if (e != null && entryHealthy(e, now)
+                        && entryPort(s, id) == info.port) {
+                    info.exitIp = e.optString("exitIp");
+                    info.profileName = e.optString("profileName");
+                    info.phase = "connected";
+                    break;
+                }
+            }
+            if (info.exitIp.isEmpty() && sharedHealthy(s, now)) {
+                info.exitIp = s.exitIp;
+                info.profileName = s.profileName;
+                info.phase = "connected";
+            }
+        }
+        if (!info.assignment.isEmpty()
+                && !"none".equals(info.assignment)) {
+            JSONObject e = s.profiles.optJSONObject(info.assignment);
+            if (e != null) {
+                if (info.profileName.isEmpty()) {
+                    info.profileName = e.optString("profileName");
+                }
+                if (!info.healthy) {
+                    info.phase = e.optString("phase", info.phase);
+                    String err = e.optString("lastError");
+                    if (!err.isEmpty()) info.lastError = err;
+                }
+            }
+        }
+        if (info.profileName.isEmpty()) info.profileName = s.profileName;
+        return info;
+    }
+
+    /**
      * Tunnel memang diharapkan aktif untuk slot ini (1.3.3): fase
      * keadaan terhubung/menghubungkan untuk tunnel bersama atau
      * profil khusus slot itu. Penetapan "none" dan Account Proxy
@@ -633,12 +723,26 @@ public final class VpsTunnel {
 
     /** Builder ProxyConfig dengan bypass loopback + sumber config. */
     private static ProxyConfig.Builder proxyBuilder(String rule) {
+        return proxyBuilder(rule, false);
+    }
+
+    /**
+     * strict=true untuk proses slot fail-closed (1.3.15): domain
+     * sumber config TIDAK di-bypass di slot, semua lalu lintas
+     * halaman lewat tunnel atau tertahan port mati. Bypass itu
+     * hanya untuk proses dashboard (jendela pemeriksaan config
+     * Serendib memang harus lewat jalur biasa, 1.3.6).
+     */
+    private static ProxyConfig.Builder proxyBuilder(String rule,
+                                                    boolean strict) {
         ProxyConfig.Builder b = new ProxyConfig.Builder()
                 .addProxyRule(rule)
                 .addBypassRule("127.0.0.1")
                 .addBypassRule("localhost");
-        for (String bypass : CONFIG_BYPASS_RULES) {
-            b.addBypassRule(bypass);
+        if (!strict) {
+            for (String bypass : CONFIG_BYPASS_RULES) {
+                b.addBypassRule(bypass);
+            }
         }
         return b;
     }
@@ -741,6 +845,30 @@ public final class VpsTunnel {
             }
             ProxyController.getInstance()
                     .clearProxyOverride(MAIN_EXECUTOR, done);
+        } catch (Throwable ignored) {
+            done.run();
+        }
+    }
+
+    /**
+     * Pasang proxy port mati di proses ini (fail-closed 1.3.15):
+     * semua lalu lintas WebView gagal tertahan, tidak ada yang
+     * jatuh ke koneksi langsung selama tunnel belum sehat.
+     * Dipakai slot sebelum reshuffle/pemulihan, menggantikan
+     * pencabutan proxy yang dulu membuka jalur langsung.
+     */
+    public static void blockWebViewProxy(Context ctx, Runnable onDone) {
+        Runnable done = onDone == null ? () -> { } : onDone;
+        try {
+            if (!WebViewFeature.isFeatureSupported(
+                    WebViewFeature.PROXY_OVERRIDE)) {
+                done.run();
+                return;
+            }
+            ProxyConfig config = proxyBuilder(
+                    "http://127.0.0.1:" + BLOCK_PORT, true).build();
+            ProxyController.getInstance().setProxyOverride(
+                    config, MAIN_EXECUTOR, done);
         } catch (Throwable ignored) {
             done.run();
         }
@@ -1222,7 +1350,19 @@ public final class VpsTunnel {
             int proxyPort = slotProxyPort(ctx, slot);
             if (proxyPort > 0) {
                 ProxyConfig config = proxyBuilder(
-                        "http://127.0.0.1:" + proxyPort).build();
+                        "http://127.0.0.1:" + proxyPort, slot > 0).build();
+                ProxyController.getInstance().setProxyOverride(
+                        config, MAIN_EXECUTOR, done);
+            } else if (slotBlocked(ctx, slot)) {
+                // Fail-closed (1.3.15): slot ikut tunnel bersama /
+                // profil khusus / video bersih yang tunnelnya
+                // belum sehat TIDAK dicabut proxynya (itu membuka
+                // koneksi langsung + IP asli bocor), melainkan
+                // diarahkan ke port mati sampai tunnel sehat.
+                // Proses dashboard (slot 0) dan slot Tanpa tunnel
+                // tetap dicabut seperti sebelumnya.
+                ProxyConfig config = proxyBuilder(
+                        "http://127.0.0.1:" + BLOCK_PORT, true).build();
                 ProxyController.getInstance().setProxyOverride(
                         config, MAIN_EXECUTOR, done);
             } else {

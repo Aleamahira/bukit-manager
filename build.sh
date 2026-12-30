@@ -9,7 +9,7 @@
 #   ANDROID_SDK_ROOT   folder Android SDK
 #   KEYSTORE           path keystore (default ../keystore/bukit-manager.keystore)
 #   KEYSTORE_PASSWORD  password keystore (wajib; jangan tulis di repo)
-#   OUTPUT             path APK hasil (default ../BukitManager-1.3.14.apk)
+#   OUTPUT             path APK hasil (default ../BukitManager-1.3.15.apk)
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
@@ -35,7 +35,7 @@ else
 fi
 ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
 KEYSTORE="${KEYSTORE:-$ROOT/../keystore/bukit-manager.keystore}"
-OUTPUT="${OUTPUT:-$ROOT/../BukitManager-1.3.14.apk}"
+OUTPUT="${OUTPUT:-$ROOT/../BukitManager-1.3.15.apk}"
 : "${KEYSTORE_PASSWORD:?Set KEYSTORE_PASSWORD (password keystore) di environment}"
 
 export JAVA_HOME
@@ -62,8 +62,8 @@ aapt2 link -o "$BUILD/unsigned.apk" \
   --java "$BUILD/gen" \
   --min-sdk-version 28 \
   --target-sdk-version 34 \
-  --version-code 30 \
-  --version-name 1.3.14 \
+  --version-code 31 \
+  --version-name 1.3.15 \
   "$BUILD/res.zip"
 
 echo "==> javac"

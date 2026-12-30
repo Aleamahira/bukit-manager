@@ -23,6 +23,7 @@ import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -40,7 +41,11 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -111,6 +116,9 @@ public abstract class SlotActivity extends Activity {
     // Chip token di top bar (1.2.2): persen manual / persen dari halaman /
     // perkiraan token percakapan terlihat. Ketuk = Edit token slot ini.
     private Store.Theme slotTheme;
+    /** Pill IP terverifikasi di top bar slot (1.3.15). */
+    private TextView ipPill;
+    private boolean blockedRecreateDone = false;
     private LinearLayout tokenChip;
     private TextView tokenChipText;
     private FrameLayout tokenChipBar;
@@ -131,17 +139,23 @@ public abstract class SlotActivity extends Activity {
                 broadcastRetries = 0;
                 tryDeliverBroadcast();
             } else if (VpsTunnel.ACTION_PROXY_CHANGED.equals(intent.getAction())) {
-                // Tunnel VPS baru terhubung/putus/gagal: proxy hanya
-                // dipasang bila tunnel terbukti aktif; bila mati proxy
-                // dicabut. Wajib VPS + tunnel mati = layar tahan,
-                // bukan halaman putih.
-                if ((Store.wajibVps(SlotActivity.this)
-                        || Store.isCleanVideoSlot(SlotActivity.this, slotNumber()))
-                        && !Store.isTunnelActiveForSlot(SlotActivity.this, slotNumber())) {
-                    VpsTunnel.applyWebViewProxy(SlotActivity.this, slotNumber(),
-                            () -> recreate());
+                // Fail-closed (1.3.15): slot ikut tunnel bersama /
+                // profil khusus / video bersih yang tunnelnya belum
+                // sehat ditahan di layar tahan dengan proxy port
+                // mati. Proxy TIDAK dicabut (itu membuka koneksi
+                // langsung) dan halaman tidak dimuat ulang jalur
+                // biasa. Slot Tanpa tunnel bebas seperti sebelumnya.
+                updateIpPill();
+                if (VpsTunnel.slotBlocked(SlotActivity.this, slotNumber())) {
+                    if (webView != null) webView.stopLoading();
+                    if (!blockedRecreateDone) {
+                        blockedRecreateDone = true;
+                        VpsTunnel.applyWebViewProxy(SlotActivity.this,
+                                slotNumber(), () -> recreate());
+                    }
                     return;
                 }
+                blockedRecreateDone = false;
                 // Reload SEKALI, dan hanya setelah ProxyController
                 // selesai memasang/mencabut proxy (callback). Reload
                 // yang balapan membuat halaman "tidak tersedia"
@@ -201,7 +215,7 @@ public abstract class SlotActivity extends Activity {
         page.setBackgroundColor(theme.background);
         page.setPadding(Ui.dp(this, 28), Ui.dp(this, 28),
                 Ui.dp(this, 28), Ui.dp(this, 28));
-        TextView title = Ui.text(this, "\uD83D\uDDA5  Wajib lewat VPS",
+        TextView title = Ui.text(this, "\uD83D\uDDA5  Tunnel belum sehat",
                 20, theme.text, true);
         title.setGravity(Gravity.CENTER);
         page.addView(title);
@@ -216,12 +230,19 @@ public abstract class SlotActivity extends Activity {
                                 + "keluar terverifikasi, agar akunnya "
                                 + "tidak tercemar jalur biasa. "
                         : "")
-                        + "Saklar \u201CWajib lewat VPS\u201D menyala, tetapi tunnel "
-                        + "belum aktif, jadi slot ini tidak dibuka lewat jalur "
-                        + "biasa. Ketuk Hubungkan sekarang untuk menghubungkan "
-                        + "profil aktif (atau mengacak config lain bila gagal) "
-                        + "langsung dari layar ini; slot terbuka otomatis "
-                        + "setelah tunnel lolos uji.",
+                        + "Slot ini fail-closed ("
+                        + FailClosed.assignmentLabel(
+                                Store.slotVpsAssignment(this, slotNumber()))
+                        + "): halaman, subresource, websocket, dan "
+                        + "unduhan tidak dibuka lewat jalur langsung "
+                        + "selama tunnel belum sehat dan IP keluar "
+                        + "belum terverifikasi, agar IP asli tidak "
+                        + "bocor. Ketuk Hubungkan sekarang untuk "
+                        + "menghubungkan profil aktif (atau mengacak "
+                        + "config lain bila gagal) langsung dari "
+                        + "layar ini; slot terbuka otomatis setelah "
+                        + "tunnel lolos uji. Slot Tanpa tunnel tetap "
+                        + "bebas dibuka.",
                 14, theme.textMuted, false);
         msg.setGravity(Gravity.CENTER);
         msg.setLineSpacing(0, 1.35f);
@@ -269,7 +290,7 @@ public abstract class SlotActivity extends Activity {
         poll.postDelayed(new Runnable() {
             @Override public void run() {
                 if (isFinishing() || isDestroyed()) return;
-                if (Store.isTunnelActiveForSlot(SlotActivity.this,
+                if (!VpsTunnel.slotBlocked(SlotActivity.this,
                         slotNumber())) {
                     recreate();
                     return;
@@ -321,15 +342,17 @@ public abstract class SlotActivity extends Activity {
         }
         cleanFirstSession = Store.CLEAN_PREPARED.equals(
                 Store.cleanVideoState(this, slot));
-        if ((Store.wajibVps(this) || Store.isCleanVideoSlot(this, slot))
-                && !VpsTunnel.isActive(this)) {
-            // Slot bersih hanya boleh terbuka lewat tunnel bersama
-            // sehat (IP terverifikasi), bukan VPN sistem/proxy lain.
-            if (Store.isCleanVideoSlot(this, slot)
-                    || !Store.isTunnelActiveForSlot(this, slot)) {
-                showVpsBlocked(theme);
-                return;
-            }
+        if (VpsTunnel.slotBlocked(this, slot)) {
+            // Fail-closed (1.3.15): slot ikut tunnel bersama,
+            // profil khusus, dan slot video bersih tidak dibuka
+            // sebelum tunnelnya sehat + IP keluar terverifikasi
+            // lewat jalur yang sama. VPN sistem tidak dihitung
+            // sebagai IP terverifikasi. Slot Tanpa tunnel bebas.
+            // Proxy port mati dipasang dulu agar tidak ada
+            // WebView proses ini yang sempat jalur langsung.
+            VpsTunnel.applyWebViewProxy(this, slot, () -> { });
+            showVpsBlocked(theme);
+            return;
         }
         boolean resetPending = Store.isResetPending(this, slot);
         if (resetPending) {
@@ -355,12 +378,27 @@ public abstract class SlotActivity extends Activity {
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
 
-        // Top bar ringkas.
+        // Top bar ringkas dua baris (1.3.15): baris 1 avatar +
+        // nama + muat ulang/menu, baris 2 pill IP terverifikasi +
+        // chip token. Pill tidak menutupi kotak chat.
         LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setOrientation(LinearLayout.VERTICAL);
         topBar.setBackgroundColor(theme.card);
         topBar.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.addView(topRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = Ui.dp(this, 6);
+        topBar.addView(statusRow, statusLp);
 
         String name = Store.slotName(this, slot);
         FrameLayout avatarWrap = new FrameLayout(this);
@@ -401,7 +439,7 @@ public abstract class SlotActivity extends Activity {
             avatarWrap.addView(avatar, new FrameLayout.LayoutParams(
                     Ui.dp(this, 36), Ui.dp(this, 36)));
         }
-        topBar.addView(avatarWrap, new LinearLayout.LayoutParams(
+        topRow.addView(avatarWrap, new LinearLayout.LayoutParams(
                 Ui.dp(this, 36), Ui.dp(this, 36)));
 
         LinearLayout titles = new LinearLayout(this);
@@ -414,7 +452,21 @@ public abstract class SlotActivity extends Activity {
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tp.leftMargin = Ui.dp(this, 10);
-        topBar.addView(titles, tp);
+        topRow.addView(titles, tp);
+
+        // Pill IP terverifikasi (1.3.15): hijau tunnel sehat + IP
+        // keluar/negara, merah tunnel gagal/belum terverifikasi,
+        // abu-abu slot Tanpa tunnel. Ketuk = detail status.
+        ipPill = Ui.text(this, "\u25CF IP \u2014", 11, theme.text, true);
+        ipPill.setSingleLine(true);
+        ipPill.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        ipPill.setGravity(Gravity.CENTER_VERTICAL);
+        ipPill.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        ipPill.setContentDescription("Status IP tunnel slot ini. "
+                + "Ketuk untuk detail.");
+        ipPill.setOnClickListener(v -> showIpPillDetail());
+        statusRow.addView(ipPill, new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 34), 1f));
 
         // Chip token persen, kecil di top bar agar tidak menutupi kotak chat.
         tokenChip = new LinearLayout(this);
@@ -447,14 +499,15 @@ public abstract class SlotActivity extends Activity {
         tokenChip.setOnClickListener(v -> Ui.showEditSlotDialog(this, slot,
                 this::updateTokenChip, s -> startPhotoPicker()));
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 108), Ui.dp(this, 40));
+                Ui.dp(this, 118), Ui.dp(this, 34));
         chipLp.leftMargin = Ui.dp(this, 8);
-        topBar.addView(tokenChip, chipLp);
+        statusRow.addView(tokenChip, chipLp);
         updateTokenChip();
+        updateIpPill();
 
         Button reload = iconButton(theme, "⟳", "Muat ulang");
-        reload.setOnClickListener(v -> webView.reload());
-        topBar.addView(reload, new LinearLayout.LayoutParams(
+        reload.setOnClickListener(v -> reloadSlotPage());
+        topRow.addView(reload, new LinearLayout.LayoutParams(
                 Ui.dp(this, 40), Ui.dp(this, 40)));
 
         Button menu = iconButton(theme, "⋮", "Menu slot");
@@ -462,7 +515,7 @@ public abstract class SlotActivity extends Activity {
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
                 Ui.dp(this, 40), Ui.dp(this, 40));
         mp.leftMargin = Ui.dp(this, 4);
-        topBar.addView(menu, mp);
+        topRow.addView(menu, mp);
 
         column.addView(topBar);
 
@@ -501,6 +554,10 @@ public abstract class SlotActivity extends Activity {
         lastProxySignature = proxySignature();
         VpsTunnel.applyWebViewProxy(this, slot, () -> {
             if (webView == null) return;
+            if (VpsTunnel.slotBlocked(this, slot)) {
+                recreate();
+                return;
+            }
             if (resetPending) {
                 // Bersihkan cookie/localStorage/cache slot ini SEBELUM
                 // memuat halaman platform, jangan pulihkan state lama.
@@ -515,6 +572,116 @@ public abstract class SlotActivity extends Activity {
         scheduleTunnelWatchdog();
     }
 
+
+    /**
+     * Pill IP terverifikasi (1.3.15). Hijau hanya bila tunnel
+     * slot ini sehat dan IP keluar terbukti lewat jalur yang
+     * sama dengan halaman; merah bila butuh tunnel tetapi belum
+     * sehat; abu-abu untuk slot Tanpa tunnel.
+     */
+    private void updateIpPill() {
+        if (ipPill == null || slotTheme == null) return;
+        VpsTunnel.SlotTunnelInfo info =
+                VpsTunnel.slotTunnelInfo(this, slotNumber());
+        String state = FailClosed.pillState(info.assignment, info.healthy);
+        int bg;
+        int fg;
+        String label;
+        if ("green".equals(state)) {
+            bg = 0xFFD9F2D0;
+            fg = 0xFF14532D;
+            label = "\u25CF IP " + (info.exitIp.isEmpty()
+                    ? "terverifikasi" : info.exitIp);
+        } else if ("red".equals(state)) {
+            bg = 0xFFF8D7DA;
+            fg = 0xFF7F1D1D;
+            label = "\u25CF IP belum terverifikasi \u00B7 tunnel "
+                    + ("connecting".equals(info.phase)
+                            ? "menghubungkan\u2026" : "belum sehat");
+        } else {
+            bg = slotTheme.sagePale;
+            fg = slotTheme.textMuted;
+            label = "\u25CF Tanpa tunnel \u00B7 jalur langsung";
+        }
+        if (slotTheme.dark && "grey".equals(state)) fg = slotTheme.text;
+        ipPill.setText(label);
+        ipPill.setTextColor(fg);
+        ipPill.setBackground(Ui.roundedStroke(bg,
+                slotTheme.cardStroke, 1, 999, this));
+    }
+
+    /** Detail status tunnel slot ini saat pill IP diketuk. */
+    private void showIpPillDetail() {
+        VpsTunnel.SlotTunnelInfo info =
+                VpsTunnel.slotTunnelInfo(this, slotNumber());
+        StringBuilder msg = new StringBuilder();
+        msg.append("Penetapan: ")
+                .append(FailClosed.assignmentLabel(info.assignment));
+        if (Store.isCleanVideoSlot(this, slotNumber())) {
+            msg.append(" (slot video bersih)");
+        }
+        msg.append("\nStatus: ");
+        if (!FailClosed.requiresTunnel(info.assignment)) {
+            msg.append("Tanpa tunnel, halaman lewat jalur langsung.");
+        } else if (info.healthy) {
+            msg.append("Tunnel sehat, IP keluar terverifikasi lewat "
+                    + "jalur yang sama dengan halaman.");
+        } else {
+            msg.append("Tunnel belum sehat. Slot ini fail-closed: "
+                    + "halaman dan unduhan ditahan, tidak dibuka "
+                    + "lewat jalur langsung.");
+        }
+        if (!info.profileName.isEmpty()) {
+            msg.append("\nProfil: ").append(info.profileName);
+        }
+        if (!info.exitIp.isEmpty()) {
+            msg.append("\nIP keluar: ").append(info.exitIp);
+        }
+        msg.append("\nFase: ").append(info.phase);
+        if (!info.progress.isEmpty()) {
+            msg.append("\nProgres: ").append(info.progress);
+        }
+        if (!info.lastError.isEmpty()) {
+            msg.append("\nTerakhir gagal: ").append(info.lastError);
+        }
+        android.app.AlertDialog dialog = Ui.dialogBuilder(this, slotTheme)
+                .setTitle("Status tunnel slot " + slotNumber())
+                .setMessage(msg.toString())
+                .setPositiveButton("Tutup", null)
+                .create();
+        dialog.show();
+        Ui.styleDialog(dialog, slotTheme);
+    }
+
+    /**
+     * Muat ulang halaman slot dengan penjaga fail-closed: slot
+     * yang tunnelnya belum sehat kembali ke layar tahan, bukan
+     * reload jalur langsung.
+     */
+    private void reloadSlotPage() {
+        if (webView == null) return;
+        if (VpsTunnel.slotBlocked(this, slotNumber())) {
+            webView.stopLoading();
+            VpsTunnel.applyWebViewProxy(this, slotNumber(),
+                    () -> recreate());
+            return;
+        }
+        updateIpPill();
+        webView.reload();
+    }
+
+    /** Buka halaman awal dengan penjaga fail-closed yang sama. */
+    private void loadHomeGuarded() {
+        if (webView == null) return;
+        if (VpsTunnel.slotBlocked(this, slotNumber())) {
+            webView.stopLoading();
+            VpsTunnel.applyWebViewProxy(this, slotNumber(),
+                    () -> recreate());
+            return;
+        }
+        webView.loadUrl(homeUrl());
+    }
+
     /**
      * Penjaga heartbeat tunnel selama slot terbuka (1.3.3): core
      * bisa dibunuh Android di tengah sesi; tanpa penjaga ini
@@ -526,13 +693,25 @@ public abstract class SlotActivity extends Activity {
     private void scheduleTunnelWatchdog() {
         healthHandler.postDelayed(() -> {
             if (webView == null || isFinishing()) return;
-            if (VpsTunnel.tunnelStaleForSlot(this, slotNumber())) {
+            updateIpPill();
+            if (VpsTunnel.slotBlocked(this, slotNumber())) {
+                // Tunnel mati di tengah sesi: hentikan muatan,
+                // pasang proxy port mati, picu pemulihan, lalu
+                // layar tahan. Halaman yang sudah termuat tidak
+                // boleh lanjut meminta subresource/websocket
+                // lewat jalur langsung.
+                webView.stopLoading();
                 triggerAutoReshuffle(
                         "tunnel terputus (heartbeat basi)");
+                if (!blockedRecreateDone) {
+                    blockedRecreateDone = true;
+                    VpsTunnel.applyWebViewProxy(this, slotNumber(),
+                            () -> recreate());
+                }
                 return;
             }
             scheduleTunnelWatchdog();
-        }, 15000);
+        }, 5000);
     }
 
 
@@ -590,7 +769,7 @@ public abstract class SlotActivity extends Activity {
         dockPanel.addView(bc, dockButtonParams(6));
         Button rl = Ui.pillButton(this, "⟳  Muat Ulang", Color.TRANSPARENT, theme.text);
         rl.setGravity(Gravity.CENTER);
-        rl.setOnClickListener(v -> { closeDock(); webView.reload(); });
+        rl.setOnClickListener(v -> { closeDock(); reloadSlotPage(); });
         dockPanel.addView(rl, dockButtonParams(6));
 
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
@@ -781,13 +960,51 @@ public abstract class SlotActivity extends Activity {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
+                    if (VpsTunnel.slotBlocked(SlotActivity.this,
+                            slotNumber())) {
+                        // Fail-closed: navigasi ditahan, tidak
+                        // diteruskan ke jalur langsung/browser luar.
+                        view.stopLoading();
+                        Toast.makeText(SlotActivity.this,
+                                "Tunnel belum sehat, halaman ditahan "
+                                        + "(fail-closed).",
+                                Toast.LENGTH_LONG).show();
+                        return true;
+                    }
                     return false; // tetap di dalam slot (termasuk halaman login)
+                }
+                if (VpsTunnel.slotBlocked(SlotActivity.this,
+                        slotNumber())) {
+                    return true;
                 }
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 } catch (Exception ignored) {
                 }
                 return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView view, WebResourceRequest request) {
+                // Fail-closed untuk subresource/fetch/websocket
+                // HTTP(S) yang melewati WebView: selama tunnel
+                // slot ini belum sehat, permintaan diblokir di
+                // sini juga (selain proxy port mati), tidak ada
+                // yang lolos ke koneksi langsung.
+                if (request != null && request.getUrl() != null) {
+                    String scheme = request.getUrl().getScheme();
+                    if (("http".equals(scheme) || "https".equals(scheme)
+                            || "ws".equals(scheme) || "wss".equals(scheme))
+                            && VpsTunnel.slotBlocked(SlotActivity.this,
+                                    slotNumber())) {
+                        return new WebResourceResponse("text/plain",
+                                "UTF-8", 403, "Tunnel belum sehat",
+                                null, new java.io.ByteArrayInputStream(
+                                        new byte[0]));
+                    }
+                }
+                return null;
             }
 
             @Override
@@ -810,24 +1027,16 @@ public abstract class SlotActivity extends Activity {
                 // Wajib VPS). Bila tunnel hidup, beri tahu user.
                 view.postDelayed(() -> {
                     if (pageLoaded || webView == null) return;
-                    if (VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) == 0
-                            && !"none".equals(Store.slotVpsAssignment(SlotActivity.this, slotNumber()))) {
-                        if (Store.wajibVps(SlotActivity.this)) {
-                            VpsTunnel.applyWebViewProxy(
-                                    SlotActivity.this, slotNumber(), () -> recreate());
-                        } else {
-                            Toast.makeText(SlotActivity.this,
-                                    "Tunnel tidak aktif, halaman dimuat "
-                                            + "ulang tanpa proxy.",
-                                    Toast.LENGTH_LONG).show();
-                            lastProxySignature = proxySignature();
-                            VpsTunnel.applyWebViewProxy(
-                                    SlotActivity.this, slotNumber(), () -> {
-                                        if (webView != null) {
-                                            webView.reload();
-                                        }
-                                    });
-                        }
+                    if (VpsTunnel.slotBlocked(SlotActivity.this,
+                            slotNumber())) {
+                        // Fail-closed: halaman putih karena tunnel
+                        // mati TIDAK dimuat ulang tanpa proxy;
+                        // slot kembali ke layar tahan + pemulihan.
+                        triggerAutoReshuffle(
+                                "halaman tidak termuat, tunnel mati");
+                        VpsTunnel.applyWebViewProxy(
+                                SlotActivity.this, slotNumber(),
+                                () -> recreate());
                     } else {
                         Toast.makeText(SlotActivity.this,
                                 "Halaman lambat lewat server VPS ini. "
@@ -950,11 +1159,107 @@ public abstract class SlotActivity extends Activity {
         });
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> {
+            String decision = FailClosed.downloadDecision(
+                    Store.slotVpsAssignment(this, slotNumber()),
+                    VpsTunnel.tunnelHealthyForSlot(this, slotNumber()));
+            if ("reject".equals(decision)) {
+                Toast.makeText(this,
+                        "Unduhan ditolak: tunnel slot ini belum sehat "
+                                + "(fail-closed).",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            if ("via-tunnel".equals(decision)) {
+                // Unduh lewat proxy tunnel yang sama, bukan
+                // dilempar ke browser luar jalur langsung.
+                downloadViaTunnel(url, userAgent, contentDisposition,
+                        mimeType);
+                return;
+            }
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (Exception ignored) {
             }
         });
+    }
+
+
+    /**
+     * Unduhan slot fail-closed lewat proxy tunnel sehat (1.3.15).
+     * Hanya http/https; blob/data ditolak jujur karena tidak bisa
+     * diunduh lewat proxy dari sini. Hasil disimpan ke folder
+     * unduhan aplikasi dan diberitahukan ke user.
+     */
+    private void downloadViaTunnel(String url, String userAgent,
+                                   String contentDisposition,
+                                   String mimeType) {
+        if (url == null || !(url.startsWith("https://")
+                || url.startsWith("http://"))) {
+            Toast.makeText(this,
+                    "Unduhan jenis ini tidak bisa lewat tunnel dari "
+                            + "sini, ditolak agar IP tidak bocor.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        int port = VpsTunnel.slotProxyPort(this, slotNumber());
+        if (port <= 0) {
+            Toast.makeText(this,
+                    "Unduhan ditolak: tunnel slot ini belum sehat "
+                            + "(fail-closed).",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String name = "bukit-unduhan";
+        try {
+            String guessed = android.webkit.URLUtil.guessFileName(
+                    url, contentDisposition, mimeType);
+            if (guessed != null && !guessed.trim().isEmpty()) {
+                name = guessed.replaceAll("[^A-Za-z0-9._-]", "_");
+            }
+        } catch (Exception ignored) {
+        }
+        final String fileName = name;
+        Toast.makeText(this, "Mengunduh lewat tunnel\u2026",
+                Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String result;
+            try {
+                Proxy proxy = new Proxy(Proxy.Type.HTTP,
+                        new InetSocketAddress("127.0.0.1", port));
+                HttpURLConnection conn = (HttpURLConnection)
+                        new URL(url).openConnection(proxy);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cookie);
+                }
+                if (userAgent != null && !userAgent.isEmpty()) {
+                    conn.setRequestProperty("User-Agent", userAgent);
+                }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    throw new java.io.IOException("HTTP " + code);
+                }
+                java.io.File dir = getExternalFilesDir(
+                        android.os.Environment.DIRECTORY_DOWNLOADS);
+                if (dir == null) dir = getFilesDir();
+                if (!dir.exists()) dir.mkdirs();
+                java.io.File out = new java.io.File(dir, fileName);
+                try (InputStream in = conn.getInputStream();
+                     OutputStream os = new FileOutputStream(out)) {
+                    byte[] buf = new byte[16384];
+                    int r;
+                    while ((r = in.read(buf)) > 0) os.write(buf, 0, r);
+                }
+                result = "Unduhan selesai lewat tunnel: " + out.getName();
+            } catch (Exception e) {
+                result = "Unduhan lewat tunnel gagal: " + e.getMessage();
+            }
+            final String msg = result;
+            runOnUiThread(() -> Toast.makeText(this, msg,
+                    Toast.LENGTH_LONG).show());
+        }).start();
     }
 
     /**
@@ -1019,13 +1324,13 @@ public abstract class SlotActivity extends Activity {
         long now = System.currentTimeMillis();
         if (!force && now - lastAutoReshuffleTriggerAt
                 < AUTO_RESHUFFLE_COOLDOWN_MS) return false;
-        // Tunnel harus memang diharapkan aktif: fase keadaan
-        // terhubung/menghubungkan, atau saklar Wajib VPS menyala
-        // untuk slot yang tidak ditetapkan "tanpa tunnel".
-        boolean wajib = Store.wajibVps(this)
-                && !"none".equals(Store.slotVpsAssignment(this, slotNumber()));
-        if (!wajib && !VpsTunnel.tunnelExpectedForSlot(
-                this, slotNumber())) return false;
+        // Fail-closed (1.3.15): semua slot selain Tanpa tunnel
+        // boleh memicu pemulihan saat tunnelnya belum sehat,
+        // tanpa menunggu saklar Wajib VPS. Slot Tanpa tunnel
+        // tidak ikut reshuffle.
+        if (!VpsTunnel.failClosedForSlot(this, slotNumber())) {
+            return false;
+        }
         // Sudah sehat dan pemicunya bukan halaman Muse error:
         // jangan reshuffle (status error profil lama/duplikat
         // tidak boleh mengacak lagi, 1.3.9).
@@ -1044,10 +1349,12 @@ public abstract class SlotActivity extends Activity {
         intent.putExtra(MainActivity.EXTRA_AUTO_RESHUFFLE_REASON, reason);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        // Cabut ProxyController DULU agar tidak ada proses slot yang
-        // tertinggal menunjuk port mati selama reshuffle berjalan;
-        // tunnel baru memasangnya lagi lewat broadcast perubahan.
-        VpsTunnel.clearWebViewProxy(this, () -> {
+        // Pasang proxy port mati DULU (fail-closed): selama
+        // reshuffle berjalan slot ini tertahan total, tidak ada
+        // permintaan yang jatuh ke koneksi langsung. Tunnel baru
+        // memasang proxy sehatnya lagi lewat broadcast perubahan.
+        if (webView != null) webView.stopLoading();
+        VpsTunnel.blockWebViewProxy(this, () -> {
             if (!isFinishing()) startActivity(intent);
         });
         return true;
@@ -1645,9 +1952,20 @@ public abstract class SlotActivity extends Activity {
     }
 
     private void downloadAvatar(int slot, String url) {
+        // Fail-closed: avatar tidak diunduh jalur langsung dari
+        // slot bertunnel; lewat proxy tunnel sehat atau dilewati.
+        final int proxyPort = VpsTunnel.slotProxyPort(this, slot);
+        if (VpsTunnel.failClosedForSlot(this, slot) && proxyPort <= 0) {
+            return;
+        }
         new Thread(() -> {
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                HttpURLConnection conn = proxyPort > 0
+                        ? (HttpURLConnection) new URL(url).openConnection(
+                                new Proxy(Proxy.Type.HTTP,
+                                        new InetSocketAddress(
+                                                "127.0.0.1", proxyPort)))
+                        : (HttpURLConnection) new URL(url).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 String cookie = CookieManager.getInstance().getCookie(url);
@@ -1701,8 +2019,8 @@ public abstract class SlotActivity extends Activity {
                 null, items, danger, which -> {
                     switch (actions.get(which)) {
                         case "dashboard": goDashboard(); break;
-                        case "reload": webView.reload(); break;
-                        case "home": webView.loadUrl(homeUrl()); break;
+                        case "reload": reloadSlotPage(); break;
+                        case "home": loadHomeGuarded(); break;
                         case "edit":
                             Ui.showEditSlotDialog(this, slotNumber(),
                                     () -> {
@@ -1871,7 +2189,7 @@ public abstract class SlotActivity extends Activity {
             Store.clearResetPending(this, slotNumber());
             skipMarkOpenedOnce = true;
             clearSessionData();
-            if (webView != null) webView.loadUrl(homeUrl());
+            loadHomeGuarded();
         }
         if (skipMarkOpenedOnce) {
             skipMarkOpenedOnce = false;
@@ -1879,7 +2197,8 @@ public abstract class SlotActivity extends Activity {
             Store.markOpened(this, slotNumber());
         }
         if (webView != null) webView.onResume();
-        if (applyPendingCookies() && webView != null) webView.reload();
+        if (applyPendingCookies()) reloadSlotPage();
+        updateIpPill();
         if (!cleanFirstSession) updateTokenChip();
         tokenHandler.removeCallbacks(tokenScrapeLoop);
         if (!cleanFirstSession) {

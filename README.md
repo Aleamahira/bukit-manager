@@ -12,6 +12,29 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.15
+
+- **Fail-closed per slot** — slot yang ikut tunnel bersama,
+  memakai profil VPS khusus, atau slot video bersih tidak pernah
+  membuka halaman, subresource, websocket, atau unduhan lewat
+  jalur langsung saat tunnelnya gagal/mati/belum terverifikasi.
+  Proxy slot diarahkan ke port mati (bukan dicabut, yang dulu
+  membuka koneksi langsung), permintaan WebView diblokir, slot
+  ditahan di layar "Tunnel belum sehat" dengan tombol Hubungkan
+  sekarang, dan reshuffle otomatis tetap memulihkan tunnel
+  selama slot tertahan. Unduhan dari slot itu ditolak bila
+  tunnel belum sehat; bila sehat, unduhan berjalan lewat proxy
+  tunnel yang sama, bukan dilempar ke browser luar. Avatar
+  profil juga hanya diunduh lewat tunnel. Slot **Tanpa tunnel**
+  tetap bebas seperti sebelumnya. Ide disiplin koneksi ini dari
+  analisis CloudMuse v3.6, ditulis sendiri untuk Bukit.
+- **Pill IP terverifikasi di top bar slot** — hijau bila tunnel
+  sehat dengan IP keluar + negara terverifikasi lewat jalur yang
+  sama dengan halaman, merah bila tunnel gagal/belum
+  terverifikasi, abu-abu untuk slot Tanpa tunnel. Ketuk pill
+  untuk detail penetapan, profil, IP keluar, fase, dan error
+  terakhir slot itu.
+
 ## Baru di 1.3.14
 
 - **allowInsecure tidak ditulis lagi** — core Xray 26.12.22
