@@ -12,6 +12,27 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.2.8
+
+- **Uji Muse diperdalam per endpoint** — halaman depan muse.ai
+  bisa 200 walau API/websocket ditolak server config gratis.
+  Sekarang Hubungkan menguji halaman, aset statis, `/api/session`,
+  `/api/auth/check`, dan host websocket `hatch.metaaivm.com` lewat
+  tunnel; status terhubung hanya bila semuanya lolos. Hasil uji
+  per endpoint tampil di kartu status.
+- **Reshuffle otomatis lintas negara** — maks. 6 profil tersimpan,
+  lalu maks. 8 config baru: India dulu, kemudian Singapura,
+  Jepang, Belanda, Jerman dari Serendib Nodes. Riwayat tiap
+  percobaan + alasan gagalnya tampil di kartu status.
+- **Anti IP campuran** — DNS tanpa fallback langsung, QUIC/UDP 443
+  diblokir di core agar WebView jatuh ke HTTP/2 TCP lewat tunnel,
+  egress IPv4 saja. Proxy WebView tanpa aturan DIRECT/bypass
+  selain loopback, jadi seluruh lalu lintas slot konsisten lewat
+  tunnel saat aktif.
+- **Tombol Salin diagnostik** di tab VPS: versi, profil aktif
+  (tanpa UUID/tautan), fase status, IP keluar, hasil uji Muse
+  per endpoint, dan riwayat percobaan — siap ditempel ke laporan.
+
 ## Baru di 1.2.7
 
 - **Uji Muse sebelum dinyatakan terhubung + Reshuffle otomatis** —
@@ -315,14 +336,14 @@ pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.2.7.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.2.8.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.2.7: lihat catatan rilis v1.2.7 di GitHub.
+SHA-256 APK rilis 1.2.8: lihat catatan rilis v1.2.8 di GitHub.
 
 ## Cara Pakai
 
@@ -434,7 +455,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.2.7.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.2.8.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -454,5 +475,5 @@ build.sh                 script build APK end-to-end
 fetch-core.sh            unduh + verifikasi core Xray & AndroidX WebKit ke libs/
 ```
 
-Package: `com.bukit.manager` • versionName 1.2.7 • versionCode 13 •
+Package: `com.bukit.manager` • versionName 1.2.8 • versionCode 14 •
 minSdk 28 • targetSdk 34.

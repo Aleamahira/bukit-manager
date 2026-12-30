@@ -73,8 +73,9 @@ public class VpsTunnelService extends Service {
                 if (target == null) {
                     throw new Exception("Belum ada profil VPS tersimpan.");
                 }
+                VpsTunnel.clearAttemptLog(this);
                 // Urutan percobaan: profil pilihan dulu, lalu profil
-                // tersimpan lain (maks. 4). Bila server jalan tetapi
+                // tersimpan lain (maks. 6). Bila server jalan tetapi
                 // Muse menolaknya, otomatis lanjut ke profil
                 // berikutnya; profil yang lolos uji Muse yang dipakai
                 // dan dijadikan aktif.
@@ -82,7 +83,7 @@ public class VpsTunnelService extends Service {
                         new java.util.ArrayList<>();
                 attempts.add(target);
                 for (VpsProfile p : data.profiles) {
-                    if (!p.id.equals(target.id) && attempts.size() < 4) {
+                    if (!p.id.equals(target.id) && attempts.size() < 6) {
                         attempts.add(p);
                     }
                 }
@@ -100,6 +101,10 @@ public class VpsTunnelService extends Service {
                             + attempt.name);
                     try {
                         s = VpsTunnel.connect(this, attempt);
+                        VpsTunnel.appendAttemptLog(this,
+                                "\u2713 " + attempt.name + " lolos uji Muse ("
+                                        + VpsTunnel.readState(this).museDiag
+                                        + "), IP " + s.exitIp);
                         if (!attempt.id.equals(data.activeId)) {
                             data.activeId = attempt.id;
                             try {
@@ -110,6 +115,10 @@ public class VpsTunnelService extends Service {
                         break;
                     } catch (Exception e) {
                         lastFailure = e;
+                        VpsTunnel.appendAttemptLog(this,
+                                "\u2717 " + attempt.name + ": "
+                                        + (e.getMessage() == null
+                                                ? "gagal" : e.getMessage()));
                         String msg = e.getMessage() == null
                                 ? "" : e.getMessage();
                         boolean museFail = msg.startsWith(

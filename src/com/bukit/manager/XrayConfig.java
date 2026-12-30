@@ -36,6 +36,10 @@ public final class XrayConfig {
         }
         dns.put("servers", dnsServers);
         dns.put("queryStrategy", "UseIPv4");
+        // Tanpa fallback DNS langsung: resolusi tidak boleh bocor
+        // ke jalur biasa saat tunnel aktif (IP campuran di Muse).
+        dns.put("disableFallback", true);
+        dns.put("disableCache", false);
         root.put("dns", dns);
 
         JSONArray inbounds = new JSONArray();
@@ -69,11 +73,27 @@ public final class XrayConfig {
         direct.put("tag", "direct");
         direct.put("protocol", "freedom");
         outbounds.put(direct);
+        JSONObject block = new JSONObject();
+        block.put("tag", "block");
+        block.put("protocol", "blackhole");
+        outbounds.put(block);
         root.put("outbounds", outbounds);
 
         JSONObject routing = new JSONObject();
-        routing.put("domainStrategy", "IPIfNonMatch");
+        // AsIs: aturan hanya per inboundTag; IPIfNonMatch memicu
+        // resolusi DNS tambahan yang tidak perlu dan bisa bocor.
+        routing.put("domainStrategy", "AsIs");
         JSONArray rules = new JSONArray();
+        // QUIC/HTTP3 (UDP 443) tidak bisa lewat proxy HTTP dan bisa
+        // bocor langsung dengan IP asli -> IP campuran, Muse
+        // menampilkan "Ada masalah". Blokir UDP 443 agar WebView
+        // jatuh ke HTTP/2 TCP yang lewat tunnel.
+        JSONObject quicRule = new JSONObject();
+        quicRule.put("type", "field");
+        quicRule.put("network", "udp");
+        quicRule.put("port", "443");
+        quicRule.put("outboundTag", "block");
+        rules.put(quicRule);
         JSONObject rule = new JSONObject();
         rule.put("type", "field");
         JSONArray inboundTags = new JSONArray();
@@ -201,6 +221,12 @@ public final class XrayConfig {
             stream.put("tcpSettings", tcp);
         }
 
+        JSONObject sockopt = new JSONObject();
+        // Egress IPv4 saja: IP keluar IPv6 server gratis sering
+        // tidak konsisten dengan wilayah/cek Muse.
+        sockopt.put("domainStrategy", "UseIPv4");
+        sockopt.put("tcpKeepAliveInterval", 30);
+        stream.put("sockopt", sockopt);
         out.put("streamSettings", stream);
         // Mux dimatikan eksplisit: tidak kompatibel dengan flow
         // xtls-rprx-vision dan bisa membuat koneksi panjang

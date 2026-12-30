@@ -53,7 +53,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.7 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.8 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
@@ -73,7 +73,8 @@ public class MainActivity extends Activity {
     private int pendingPhotoSlot = 0;
     private String lastSerendibId = "";   // config terakhir dari tombol Tambahkan/Reshuffle
     private String lastSerendibProtocol = "vmess";
-    // Reshuffle otomatis bila Muse menolak server (maks. 3 config baru).
+    // Reshuffle otomatis bila Muse menolak server (maks. 8 config baru,
+    // India dulu lalu Singapura/Jepang/Belanda/Jerman).
     private int autoReshuffleTries = 0;
     private String lastHandledTunnelError = "";
     private EditText vpsNameBox;
@@ -957,27 +958,71 @@ public class MainActivity extends Activity {
                     }
                     if (tab == 2) showTab(2);
                     // Muse menolak server ini: reshuffle otomatis ke
-                    // config India lain (maks. 3 kali), impor + hubungkan
+                    // config lain (maks. 8 kali: India, lalu Singapura,
+                    // Jepang, Belanda, Jerman), impor + hubungkan
                     // sendiri. Pemeriksaan situs tetap diselesaikan user
                     // di jendela yang muncul bila diminta.
                     if (error != null
                             && error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX)
                             && !error.equals(lastHandledTunnelError)
-                            && autoReshuffleTries < 3
+                            && autoReshuffleTries < 8
                             && vpsNameBox != null) {
                         lastHandledTunnelError = error;
                         autoReshuffleTries++;
+                        String[] seq = {"in", "in", "sg", "jp", "nl",
+                                "de", "sg", "jp"};
+                        String country = seq[Math.min(autoReshuffleTries - 1,
+                                seq.length - 1)];
+                        String proto = autoReshuffleTries % 2 == 0
+                                ? ("vmess".equals(lastSerendibProtocol)
+                                        ? "vless" : "vmess")
+                                : lastSerendibProtocol;
                         Toast.makeText(MainActivity.this,
                                 "Muse menolak server itu. Mengacak config "
-                                        + "India lain otomatis (percobaan "
-                                        + autoReshuffleTries + " dari 3)…",
+                                        + SerendibFetcher.countryName(country)
+                                        + " otomatis (percobaan "
+                                        + autoReshuffleTries + " dari 8)…",
                                 Toast.LENGTH_LONG).show();
-                        fetchSerendib(lastSerendibProtocol, true,
+                        fetchSerendib(country, proto, true,
                                 vpsNameBox, vpsImportBox, vpsFetchStatus,
                                 true);
                     }
                 }
             };
+
+    /** Diagnostik aman dibagikan: tanpa UUID/tautan profil. */
+    private String buildDiagnostics() {
+        VpsTunnel.State st = VpsTunnel.readState(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append("Diagnostik Bukit Manager ")
+                .append(UpdateCheck.CURRENT_VERSION).append("\n");
+        sb.append("Core Xray: ").append(VpsTunnel.coreVersion()).append("\n");
+        sb.append("Proxy WebView didukung: ")
+                .append(VpsTunnel.proxyOverrideSupported()).append("\n");
+        sb.append("Fase tunnel: ").append(st.phase)
+                .append(" (aktif=").append(VpsTunnel.isActive(this))
+                .append(")\n");
+        sb.append("Profil aktif: ").append(st.profileName).append("\n");
+        try {
+            VpsProfile.StoreData data = VpsProfile.load(this);
+            for (VpsProfile pr : data.profiles) {
+                if (pr.id.equals(data.activeId)) {
+                    sb.append("Detail profil: ").append(pr.summary())
+                            .append(" transport=").append(pr.transport)
+                            .append(" security=").append(pr.security)
+                            .append("\n");
+                }
+            }
+            sb.append("Jumlah profil tersimpan: ")
+                    .append(data.profiles.size()).append("\n");
+        } catch (Exception ignored) {
+        }
+        sb.append("IP keluar terverifikasi: ").append(st.exitIp).append("\n");
+        sb.append("Uji Muse per endpoint: ").append(st.museDiag).append("\n");
+        sb.append("Error terakhir: ").append(st.lastError).append("\n");
+        sb.append("Riwayat percobaan:\n").append(st.attemptsLog);
+        return sb.toString();
+    }
 
     private View buildVpsPage() {
         ScrollView scroll = new ScrollView(this);
@@ -1078,6 +1123,37 @@ public class MainActivity extends Activity {
             status.addView(disconnect, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
         }
+        if (tunnelState.attemptsLog != null
+                && !tunnelState.attemptsLog.isEmpty()) {
+            status.addView(Ui.text(this, "Riwayat percobaan:\n"
+                    + tunnelState.attemptsLog, 12, theme.textMuted, false),
+                    marginTop(8));
+        }
+        if (tunnelState.museDiag != null
+                && !tunnelState.museDiag.isEmpty()) {
+            status.addView(Ui.text(this, "Uji Muse terakhir: "
+                    + tunnelState.museDiag, 12, theme.textMuted, false),
+                    marginTop(6));
+        }
+        Button copyDiag = Ui.pillButton(this, "Salin diagnostik",
+                theme.sagePale, theme.dark ? theme.text : theme.primary);
+        copyDiag.setOnClickListener(v -> {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "diagnostik-bukit", buildDiagnostics()));
+                Toast.makeText(this,
+                        "Diagnostik tersalin. Tempel ke chat untuk "
+                                + "dilaporkan (tanpa UUID/tautan rahasia).",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams diagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+        diagLp.topMargin = Ui.dp(this, 10);
+        status.addView(copyDiag, diagLp);
         page.addView(status, marginTop(12));
 
         // --- panduan singkat (tanpa tutorial video) ---
@@ -1436,13 +1512,24 @@ public class MainActivity extends Activity {
     private void fetchSerendib(String protocol, boolean reshuffle,
                                EditText nameBox, EditText importBox,
                                TextView status, boolean autoConnect) {
+        fetchSerendib("in", protocol, reshuffle, nameBox, importBox,
+                status, autoConnect);
+    }
+
+    private void fetchSerendib(String country, String protocol,
+                               boolean reshuffle,
+                               EditText nameBox, EditText importBox,
+                               TextView status, boolean autoConnect) {
+        String countryLabel = SerendibFetcher.countryName(country);
         status.setText(reshuffle
-                ? "Mengacak config India lain dari Serendib Nodes\u2026"
-                : "Mengambil config India ping terkecil dari Serendib Nodes\u2026");
+                ? "Mengacak config " + countryLabel
+                        + " lain dari Serendib Nodes\u2026"
+                : "Mengambil config " + countryLabel
+                        + " ping terkecil dari Serendib Nodes\u2026");
         new Thread(() -> {
             try {
                 java.util.List<SerendibFetcher.Entry> list =
-                        SerendibFetcher.fetchIndia(protocol);
+                        SerendibFetcher.fetchCountry(country, protocol);
                 SerendibFetcher.Entry pick;
                 if (reshuffle) {
                     pick = SerendibFetcher.pickDifferent(list,
@@ -1450,12 +1537,13 @@ public class MainActivity extends Activity {
                     if (pick == null) {
                         // Daftar protokol ini cuma satu: acak dari protokol lain.
                         String other = "vmess".equals(protocol) ? "vless" : "vmess";
-                        list = SerendibFetcher.fetchIndia(other);
+                        list = SerendibFetcher.fetchCountry(country, other);
                         pick = SerendibFetcher.pickDifferent(list,
                                 lastSerendibId, new java.util.Random());
                     }
                     if (pick == null) throw new Exception(
-                            "Belum ada config India lain untuk diacak saat ini.");
+                            "Belum ada config " + countryLabel
+                                    + " lain untuk diacak saat ini.");
                 } else {
                     pick = list.get(0);
                 }

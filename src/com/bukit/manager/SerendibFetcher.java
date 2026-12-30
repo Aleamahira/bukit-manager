@@ -36,11 +36,17 @@ public final class SerendibFetcher {
         public final String id;        // id halaman /config/<id>
         public final String protocol;  // vmess | vless
         public final int pingMs;       // -1 bila tidak terbaca
+        public final String country;   // kode negara Serendib: in/sg/jp/...
 
         Entry(String id, String protocol, int pingMs) {
+            this(id, protocol, pingMs, "in");
+        }
+
+        Entry(String id, String protocol, int pingMs, String country) {
             this.id = id;
             this.protocol = protocol;
             this.pingMs = pingMs;
+            this.country = country;
         }
 
         public String configUrl() {
@@ -48,7 +54,8 @@ public final class SerendibFetcher {
         }
 
         public String suggestedName() {
-            String base = "vless".equals(protocol) ? "VLESS India" : "VMess India";
+            String base = ("vless".equals(protocol) ? "VLESS " : "VMess ")
+                    + countryName(country);
             return pingMs > 0 ? base + " \u2022 " + pingMs + " ms" : base;
         }
     }
@@ -61,13 +68,34 @@ public final class SerendibFetcher {
     private SerendibFetcher() {
     }
 
+    /** Negara reshuffle: India utama, lalu Singapura/Jepang/Belanda/Jerman. */
+    public static final String[] COUNTRIES = {"in", "sg", "jp", "nl", "de"};
+
+    public static String countryName(String code) {
+        switch (code == null ? "" : code) {
+            case "in": return "India";
+            case "sg": return "Singapura";
+            case "jp": return "Jepang";
+            case "nl": return "Belanda";
+            case "de": return "Jerman";
+            default: return code == null ? "" : code.toUpperCase();
+        }
+    }
+
     /** Daftar config India untuk satu protokol, terurut ping terkecil. */
     public static List<Entry> fetchIndia(String protocol) throws Exception {
-        String url = "https://vpnlk.online/country/in/" + protocol;
+        return fetchCountry("in", protocol);
+    }
+
+    /** Daftar config satu negara untuk satu protokol, ping terkecil dulu. */
+    public static List<Entry> fetchCountry(String country, String protocol)
+            throws Exception {
+        String url = "https://vpnlk.online/country/" + country + "/" + protocol;
         String html = get(url);
-        List<Entry> out = parseList(html, protocol);
+        List<Entry> out = parseList(html, protocol, country);
         if (out.isEmpty()) {
-            throw new Exception("Daftar config India " + protocol.toUpperCase()
+            throw new Exception("Daftar config " + countryName(country) + " "
+                    + protocol.toUpperCase()
                     + " kosong/tidak terbaca dari Serendib Nodes "
                     + "(format situs mungkin berubah). Isi manual saja.");
         }
@@ -76,6 +104,11 @@ public final class SerendibFetcher {
 
     /** Parse daftar dari HTML halaman negara; terurut ping terkecil. */
     public static List<Entry> parseList(String html, String protocol) {
+        return parseList(html, protocol, "in");
+    }
+
+    public static List<Entry> parseList(String html, String protocol,
+                                        String country) {
         List<Entry> out = new ArrayList<>();
         Matcher m = CONFIG_LINK.matcher(html);
         while (m.find()) {
@@ -96,7 +129,7 @@ public final class SerendibFetcher {
                     break;
                 }
             }
-            if (!dup) out.add(new Entry(id, protocol, ping));
+            if (!dup) out.add(new Entry(id, protocol, ping, country));
         }
         Collections.sort(out, new Comparator<Entry>() {
             @Override

@@ -66,6 +66,10 @@ public final class VpsTunnel {
         public String lastError = "";
         /** Progres percobaan hubungkan (ditampilkan di kartu status). */
         public String progress = "";
+        /** Hasil uji Muse per endpoint (untuk diagnostik). */
+        public String museDiag = "";
+        /** Log percobaan hubungkan + alasan gagal tiap config. */
+        public String attemptsLog = "";
         public long updatedAt = 0;
         /** Terakhir core terbukti hidup (heartbeat service / tes IP). */
         public long heartbeatAt = 0;
@@ -98,6 +102,8 @@ public final class VpsTunnel {
             s.exitIp = o.optString("exitIp", "");
             s.lastError = o.optString("lastError", "");
             s.progress = o.optString("progress", "");
+            s.museDiag = o.optString("museDiag", "");
+            s.attemptsLog = o.optString("attemptsLog", "");
             s.updatedAt = o.optLong("updatedAt", 0);
             s.heartbeatAt = o.optLong("heartbeatAt", s.updatedAt);
         } catch (Exception ignored) {
@@ -124,6 +130,8 @@ public final class VpsTunnel {
             o.put("exitIp", s.exitIp);
             o.put("lastError", s.lastError);
             o.put("progress", s.progress);
+            o.put("museDiag", s.museDiag);
+            o.put("attemptsLog", s.attemptsLog);
             o.put("updatedAt", System.currentTimeMillis());
             o.put("heartbeatAt", s.heartbeatAt);
             try (FileOutputStream out = new FileOutputStream(stateFile(ctx))) {
@@ -185,10 +193,38 @@ public final class VpsTunnel {
         writeState(ctx, s);
     }
 
+    /** Catat satu percobaan hubungkan + hasilnya (untuk kartu status/diagnostik). */
+    public static void appendAttemptLog(Context ctx, String line) {
+        State s = readState(ctx);
+        String log = s.attemptsLog == null ? "" : s.attemptsLog;
+        log = log.isEmpty() ? line : log + "\n" + line;
+        String[] lines = log.split("\n");
+        if (lines.length > 12) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = lines.length - 12; i < lines.length; i++) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(lines[i]);
+            }
+            log = sb.toString();
+        }
+        s.attemptsLog = log;
+        writeState(ctx, s);
+    }
+
+    public static void clearAttemptLog(Context ctx) {
+        State s = readState(ctx);
+        s.attemptsLog = "";
+        s.museDiag = "";
+        writeStateQuiet(ctx, s);
+    }
+
     /** Tulis keadaan gagal: status konsisten + alasan tampil di UI. */
     public static void writeError(Context ctx, String profileName,
                                   String message) {
+        State prev = readState(ctx);
         State s = new State();
+        s.museDiag = prev.museDiag;
+        s.attemptsLog = prev.attemptsLog;
         s.running = false;
         s.phase = "error";
         s.profileName = profileName == null ? "" : profileName;
@@ -272,7 +308,11 @@ public final class VpsTunnel {
             // memblokir/ditolak Muse ("Ada masalah"). Buktikan
             // https://muse.ai benar-benar terjangkau lewat tunnel
             // sebelum menyatakan terhubung.
-            String muse = testMuseViaProxy();
+            MuseTest museTest = testMuseDeepViaProxy();
+            State diagState = readState(ctx);
+            diagState.museDiag = museTest.detail;
+            writeStateQuiet(ctx, diagState);
+            String muse = museTest.failure;
             if (muse != null) {
                 stopCoreLocked();
                 throw new Exception(MUSE_FAIL_PREFIX + "Server "
@@ -296,6 +336,8 @@ public final class VpsTunnel {
         s.profileId = profile.id;
         s.profileName = profile.name;
         s.exitIp = exit;
+        s.museDiag = readState(ctx).museDiag;
+        s.attemptsLog = readState(ctx).attemptsLog;
         s.heartbeatAt = System.currentTimeMillis();
         writeState(ctx, s);
         applyWebViewProxy(ctx);
@@ -389,35 +431,133 @@ public final class VpsTunnel {
         }
     }
 
-    /**
-     * Uji https://muse.ai lewat proxy lokal. Mengembalikan null
-     * bila terjangkau (HTTP < 400 atau redirect), atau alasan
-     * singkat bila gagal/ditolak. Panggil dari thread latar.
-     */
-    public static String testMuseViaProxy() {
+    /** Hasil uji dalam Muse lewat proxy: failure null = lolos. */
+    public static final class MuseTest {
+        public final String failure;
+        public final String detail;
+        MuseTest(String failure, String detail) {
+            this.failure = failure;
+            this.detail = detail;
+        }
+    }
+
+    private static final String TEST_UA =
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/120.0 Mobile "
+                    + "Safari/537.36";
+
+    private static final class Probe {
+        int code = -1;
+        String error = "";
+        String body = "";
+    }
+
+    private static Probe probeViaProxy(String url, String method,
+                                       boolean readBody) {
+        Probe pr = new Probe();
         Proxy proxy = new Proxy(Proxy.Type.HTTP,
                 new InetSocketAddress("127.0.0.1", XrayConfig.HTTP_PORT));
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL("https://muse.ai/")
-                    .openConnection(proxy);
+            conn = (HttpURLConnection) new URL(url).openConnection(proxy);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
-                            + "(KHTML, like Gecko) Chrome/120.0 Mobile "
-                            + "Safari/537.36");
-            int code = conn.getResponseCode();
-            if (code >= 200 && code < 400) return null;
-            return "HTTP " + code;
+            conn.setRequestMethod(method);
+            conn.setRequestProperty("User-Agent", TEST_UA);
+            if ("POST".equals(method)) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.getOutputStream().write("{}".getBytes(StandardCharsets.UTF_8));
+            }
+            pr.code = conn.getResponseCode();
+            if (readBody) {
+                java.io.InputStream in = pr.code >= 400
+                        ? conn.getErrorStream() : conn.getInputStream();
+                if (in != null) {
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(
+                            new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                        char[] buf = new char[8192];
+                        int n;
+                        while ((n = r.read(buf)) > 0 && sb.length() < 262144) {
+                            sb.append(buf, 0, n);
+                        }
+                    }
+                    pr.body = sb.toString();
+                }
+            }
         } catch (Exception e) {
             String m = e.getMessage();
-            return m == null || m.isEmpty()
+            pr.error = m == null || m.isEmpty()
                     ? e.getClass().getSimpleName() : m;
         } finally {
             if (conn != null) conn.disconnect();
         }
+        return pr;
+    }
+
+    private static String probeLabel(Probe pr) {
+        return pr.code > 0 ? "HTTP " + pr.code : "error: " + pr.error;
+    }
+
+    /**
+     * Uji DALAM Muse lewat proxy lokal (1.2.8). Halaman depan
+     * muse.ai bisa 200 walau API/websocket ditolak server config
+     * gratis — itulah sebab slot menampilkan "Ada masalah" walau
+     * status terhubung. Uji endpoint yang benar-benar dipakai
+     * aplikasi Muse web: halaman, aset statis, /api/session,
+     * /api/auth/check, dan host websocket hatch.metaaivm.com.
+     * Tanpa cookie sesi: 401/400 pada API berarti terjangkau;
+     * 403/5xx/timeout berarti ditolak/gagal lewat server ini.
+     */
+    public static MuseTest testMuseDeepViaProxy() {
+        StringBuilder detail = new StringBuilder();
+        Probe home = probeViaProxy("https://muse.ai/", "GET", true);
+        detail.append("muse.ai/ ").append(probeLabel(home));
+        if (home.code < 200 || home.code >= 400) {
+            return new MuseTest("halaman Muse " + probeLabel(home),
+                    detail.toString());
+        }
+        // Satu aset statis dari HTML halaman (CDN/aset harus ikut lolos).
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(/_next/static/[^\"']+\\.(?:js|css))")
+                .matcher(home.body);
+        if (m.find()) {
+            Probe asset = probeViaProxy("https://muse.ai" + m.group(1),
+                    "GET", false);
+            detail.append("; aset ").append(probeLabel(asset));
+            if (asset.code < 200 || asset.code >= 400) {
+                return new MuseTest("aset Muse " + probeLabel(asset),
+                        detail.toString());
+            }
+        } else {
+            detail.append("; aset tidak ditemukan di HTML");
+        }
+        Probe session = probeViaProxy("https://muse.ai/api/session",
+                "GET", false);
+        detail.append("; /api/session ").append(probeLabel(session));
+        if (session.code == 403 || session.code >= 500 || session.code < 0) {
+            return new MuseTest("/api/session " + probeLabel(session),
+                    detail.toString());
+        }
+        Probe auth = probeViaProxy("https://muse.ai/api/auth/check",
+                "POST", false);
+        detail.append("; /api/auth/check ").append(probeLabel(auth));
+        if (auth.code == 403 || auth.code >= 500 || auth.code < 0) {
+            return new MuseTest("/api/auth/check " + probeLabel(auth),
+                    detail.toString());
+        }
+        // Host websocket chat Muse: harus terjangkau lewat tunnel
+        // (respons HTTP apa pun selain 5xx = host menjawab).
+        Probe ws = probeViaProxy("https://hatch.metaaivm.com/v1/noise",
+                "GET", false);
+        detail.append("; hatch.metaaivm.com ").append(probeLabel(ws));
+        if (ws.code >= 500 || ws.code < 0) {
+            return new MuseTest("websocket Muse " + probeLabel(ws),
+                    detail.toString());
+        }
+        return new MuseTest(null, detail.toString());
     }
 
     public static boolean proxyOverrideSupported() {
