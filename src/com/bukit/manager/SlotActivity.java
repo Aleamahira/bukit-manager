@@ -92,7 +92,6 @@ public abstract class SlotActivity extends Activity {
     private String proxySignature() {
         return Store.slotVpsAssignment(this, slotNumber()) + "|"
                 + VpsTunnel.slotProxyPort(this, slotNumber()) + "|"
-                + Store.slotAccountProxy(this, slotNumber()) + "|"
                 + Store.effectiveTimezone(this, slotNumber());
     }
 
@@ -969,7 +968,6 @@ public abstract class SlotActivity extends Activity {
      */
     private void scheduleEmptyShellCheck(WebView view) {
         if (Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE
-                || Store.hasManualProxy(this, slotNumber())
                 || !VpsTunnel.tunnelExpectedForSlot(this, slotNumber())) return;
         healthHandler.postDelayed(() -> checkEmptyShell(view), 12000);
     }
@@ -1024,12 +1022,10 @@ public abstract class SlotActivity extends Activity {
         // Tunnel harus memang diharapkan aktif: fase keadaan
         // terhubung/menghubungkan, atau saklar Wajib VPS menyala
         // untuk slot yang tidak ditetapkan "tanpa tunnel".
-        // Account Proxy manual tidak ikut reshuffle VPS.
         boolean wajib = Store.wajibVps(this)
                 && !"none".equals(Store.slotVpsAssignment(this, slotNumber()));
-        if (Store.hasManualProxy(this, slotNumber())
-                || (!wajib && !VpsTunnel.tunnelExpectedForSlot(
-                        this, slotNumber()))) return false;
+        if (!wajib && !VpsTunnel.tunnelExpectedForSlot(
+                this, slotNumber())) return false;
         // Sudah sehat dan pemicunya bukan halaman Muse error:
         // jangan reshuffle (status error profil lama/duplikat
         // tidak boleh mengacak lagi, 1.3.9).

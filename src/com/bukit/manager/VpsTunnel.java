@@ -356,7 +356,6 @@ public final class VpsTunnel {
      * sudah hilang kembali ikut tunnel bersama/profil aktif.
      */
     public static boolean isHealthyForSlot(Context ctx, int slot) {
-        if (!Store.slotAccountProxy(ctx, slot).isEmpty()) return true;
         String a = Store.slotVpsAssignment(ctx, slot);
         if ("none".equals(a)) return true;
         if (a.isEmpty()) {
@@ -436,7 +435,6 @@ public final class VpsTunnel {
      * manual bukan urusan tunnel VPS.
      */
     public static boolean tunnelExpectedForSlot(Context ctx, int slot) {
-        if (!Store.slotAccountProxy(ctx, slot).isEmpty()) return false;
         String a = Store.slotVpsAssignment(ctx, slot);
         if ("none".equals(a)) return false;
         State s = readState(ctx);
@@ -597,7 +595,11 @@ public final class VpsTunnel {
         String d = description == null ? ""
                 : description.toUpperCase(java.util.Locale.ROOT);
         if (d.contains("ERR_PROXY") || d.contains("ERR_TUNNEL")
-                || d.contains("ERR_SOCKS")) return true;
+                || d.contains("ERR_SOCKS")
+                // 1.3.13: relay ke proxy manual loopback mati /
+                // tunnel putus di tengah menjawab kosong
+                // (screenshot Alea: ERR_EMPTY_RESPONSE muse.ai).
+                || d.contains("ERR_EMPTY_RESPONSE")) return true;
         return errorCode == -6 || errorCode == -5;
     }
 
@@ -1197,39 +1199,15 @@ public final class VpsTunnel {
                 done.run();
                 return;
             }
-            // Account Proxy manual per slot (1.3.2) didahulukan atas
-            // penetapan VPS/tunnel bersama. "direct" = tanpa proxy.
-            // Ber-auth/SOCKS5 lewat relay loopback lokal karena
-            // ProxyConfig tidak mendukung kredensial.
-            if (slot > 0) {
-                String manual = Store.slotAccountProxy(ctx, slot);
-                AccountProxyRelay.Spec spec =
-                        AccountProxyRelay.parse(manual);
-                if (spec != null) {
-                    if (spec.direct) {
-                        ProxyController.getInstance()
-                                .clearProxyOverride(MAIN_EXECUTOR, done);
-                        return;
-                    }
-                    String rule;
-                    if (spec.hasAuth() || spec.scheme.startsWith("socks")) {
-                        int relayPort = AccountProxyRelay
-                                .ensureRunning(slot, manual);
-                        if (relayPort <= 0) { done.run(); return; }
-                        rule = "http://127.0.0.1:" + relayPort;
-                    } else {
-                        rule = spec.scheme + "://" + spec.host
-                                + ":" + spec.port;
-                    }
-                    ProxyConfig manualConfig = proxyBuilder(rule).build();
-                    ProxyController.getInstance().setProxyOverride(
-                            manualConfig, MAIN_EXECUTOR, done);
-                    return;
-                }
-            }
-            // Proxy HANYA dipasang bila tunnel terbukti aktif
-            // (terhubung + heartbeat segar). Keadaan lama/mati tidak
-            // boleh menunjuk port mati — itu yang membuat slot putih.
+            // Semua jalur koneksi hanya lewat tab VPS/tunnel
+            // (1.3.13): Account Proxy manual per slot dihapus
+            // total dari tampilan dan yang tersimpan dibersihkan
+            // migrasi, jadi tidak ada lagi proxy loopback mati
+            // (socks5://127.0.0.1:10808) yang membuat slot
+            // ERR_EMPTY_RESPONSE. Proxy HANYA dipasang bila
+            // tunnel terbukti aktif (terhubung + heartbeat
+            // segar); keadaan lama/mati tidak boleh menunjuk
+            // port mati — itu yang membuat slot putih.
             int proxyPort = slotProxyPort(ctx, slot);
             if (proxyPort > 0) {
                 ProxyConfig config = proxyBuilder(

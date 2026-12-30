@@ -12,6 +12,24 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.13
+
+- **Account Proxy dihapus total** — kolom, chip Direct/Clash/
+  v2ray, dan teks penjelasnya hilang dari dialog Edit slot
+  (permintaan Alea: "hapus saja dari tampilan jika tidak
+  fungsi"). Proxy manual yang tersimpan di slot mana pun
+  dibersihkan permanen oleh migrasi dan diabaikan dari backup
+  lama; semua jalur koneksi hanya lewat tab VPS/tunnel. Alias,
+  Note, Lock Timezone, dan Paste Cookies tetap ada.
+- **ERR_EMPTY_RESPONSE memicu pemulihan** — error muat utama itu
+  saat tunnel seharusnya aktif kini sama seperti error proxy
+  lain: proxy gagal dicabut, reshuffle tunnel maks. 8, slot
+  dimuat ulang setelah lolos uji.
+- **Preset wilayah dimatikan sekali jalan lagi** — preset yang
+  sempat menyala di slot lama (mis. India Kolkata + en-IN)
+  dimatikan migrasi 1.3.13; bawaan mati seperti 1.3.0, tetap
+  opt-in manual di dialog Edit.
+
 ## Baru di 1.3.12
 
 - **Slot video bersih** — alur khusus tetap memakai Muse sendiri

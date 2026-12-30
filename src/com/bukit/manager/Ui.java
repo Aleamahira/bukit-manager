@@ -784,38 +784,10 @@ public final class Ui {
                         + "dihubungkan otomatis saat disimpan.",
                 11, th.textMuted, false), topMargin(ctx, 6));
 
-        // Account Proxy manual (opsional) ala Muse Switcher (1.3.2).
-        TextView proxyLabel = text(ctx, "Account Proxy (opsional)", 13,
-                th.textMuted, true);
-        box.addView(proxyLabel, topMargin(ctx, 16));
-        final String existingProxy = Store.slotAccountProxy(ctx, slot);
-        final String maskedProxy = AccountProxyRelay.masked(existingProxy);
-        EditText proxyInput = input(ctx, th,
-                "http://user:pass@host:port / socks5://host:port");
-        proxyInput.setText(maskedProxy);
-        proxyInput.setSingleLine(true);
-        box.addView(proxyInput, topMargin(ctx, 6));
-        LinearLayout chipRow = new LinearLayout(ctx);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] chips = {{"Direct", "direct"},
-                {"Clash 7890", "http://127.0.0.1:7890"},
-                {"v2ray 10808", "socks5://127.0.0.1:10808"}};
-        for (String[] chip : chips) {
-            Button b = pillButton(ctx, chip[0], th.sagePale, th.text);
-            b.setTextSize(11);
-            b.setOnClickListener(v -> proxyInput.setText(chip[1]));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    0, dp(ctx, 38), 1f);
-            clp.rightMargin = dp(ctx, 6);
-            chipRow.addView(b, clp);
-        }
-        box.addView(chipRow, topMargin(ctx, 6));
-        box.addView(text(ctx,
-                "Proxy manual khusus slot ini (HTTP/HTTPS/SOCKS5, boleh "
-                        + "ber-auth) didahulukan atas profil VPS/tunnel "
-                        + "bersama. Kosongkan untuk ikut penetapan VPS. "
-                        + "Kredensial tidak ikut backup (disamarkan).",
-                11, th.textMuted, false), topMargin(ctx, 6));
+        // Account Proxy dihapus total dari tampilan (1.3.13,
+        // permintaan Alea): semua jalur koneksi hanya lewat
+        // tab VPS/tunnel. Alias, Note, Lock Timezone, dan
+        // Paste Cookies tetap ada.
 
         // Paste Cookies (opsional) ala Muse Switcher (1.3.2).
         TextView cookieLabel = text(ctx, "Paste Cookies (opsional)", 13,
@@ -867,19 +839,6 @@ public final class Ui {
                     Store.setSlotTimezone(ctx, slot, chosenTz[0]);
                     Store.setSlotLanguage(ctx, slot, chosenLang[0]);
                     Store.setSlotRegionAuto(ctx, slot, regionBox.isChecked());
-                    String proxyText = proxyInput.getText().toString().trim();
-                    if (proxyText.equals(maskedProxy)) {
-                        // Tidak diubah: pertahankan proxy + kredensial lama.
-                    } else if (proxyText.isEmpty()) {
-                        Store.setSlotAccountProxy(ctx, slot, "");
-                    } else if (AccountProxyRelay.parse(proxyText) != null) {
-                        Store.setSlotAccountProxy(ctx, slot, proxyText);
-                    } else {
-                        Toast.makeText(ctx,
-                                "Account Proxy tidak valid, tidak disimpan. "
-                                        + "Format: http://user:pass@host:port",
-                                Toast.LENGTH_LONG).show();
-                    }
                     String cookieText = cookieInput.getText().toString();
                     if (!cookieText.trim().isEmpty()) {
                         Store.savePendingCookies(ctx, slot, cookieText);

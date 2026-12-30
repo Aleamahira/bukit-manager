@@ -341,6 +341,31 @@ public final class Store {
         p.setProperty("region_reset_138", "1");
         saveSettings(ctx, p);
     }
+    /**
+     * Migrasi 1.3.13 sekali jalan: preset wilayah yang sempat
+     * dinyalakan lagi sesudah migrasi 1.3.8 (screenshot Alea slot
+     * muse 1: preset India Kolkata + en-IN menyala) dimatikan
+     * lagi. Bawaan mati seperti 1.3.0; sesudah migrasi ini user
+     * tetap boleh menyalakannya manual (opt-in) di dialog Edit.
+     */
+    public static void migrateRegionSignals1313(Context ctx) {
+        Properties p = loadSettings(ctx);
+        if ("1".equals(p.getProperty("region_reset_1313"))) return;
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            p.remove("region_" + i);
+            p.remove("lang_" + i);
+            p.remove("tz_" + i);
+            // Account Proxy manual dihapus permanen (1.3.13,
+            // permintaan Alea "hapus saja dari tampilan jika
+            // tidak fungsi"): proxy tersimpan slot mana pun
+            // (mis. socks5://127.0.0.1:10808 mati) dibersihkan,
+            // semua jalur hanya lewat tab VPS/tunnel.
+            p.remove("proxy_" + i);
+            p.remove("proxyIgnored_" + i);
+        }
+        p.setProperty("region_reset_1313", "1");
+        saveSettings(ctx, p);
+    }
     /** Preset wilayah otomatis mengikuti negara VPS terpilih. */
     public static boolean slotRegionAuto(Context ctx, int slot) {
         return "1".equals(loadSettings(ctx).getProperty("region_" + slot));
@@ -473,6 +498,7 @@ public final class Store {
         p.remove("platform_" + slot);
         p.remove("vps_" + slot);
         p.remove("proxy_" + slot);
+        p.remove("proxyIgnored_" + slot);
         p.remove("tz_" + slot);
         p.remove("lang_" + slot);
         p.remove("region_" + slot);
@@ -519,25 +545,9 @@ public final class Store {
         return "ready";
     }
 
-    /** Account Proxy manual slot ini ("" = ikut VPS/tunnel bersama). */
-    public static String slotAccountProxy(Context ctx, int slot) {
-        String v = loadSettings(ctx).getProperty("proxy_" + slot);
-        return v == null ? "" : v;
-    }
-
-    public static void setSlotAccountProxy(Context ctx, int slot,
-                                           String proxy) {
-        if (isCleanVideoSlot(ctx, slot)) return;
-        Properties p = loadSettings(ctx);
-        String v = proxy == null ? "" : proxy.trim();
-        if (v.isEmpty()) p.remove("proxy_" + slot);
-        else p.setProperty("proxy_" + slot, v);
-        saveSettings(ctx, p);
-    }
-
-    public static boolean hasManualProxy(Context ctx, int slot) {
-        return !slotAccountProxy(ctx, slot).isEmpty();
-    }
+    // Account Proxy manual dihapus total di 1.3.13: tidak ada
+    // API/UI proxy per slot lagi, migrasi membersihkan yang
+    // tersimpan, backup lama yang memuatnya diabaikan.
 
     // Paste Cookies: disimpan sebagai file pending privat, diterapkan
     // proses slot ke CookieManager sesinya lalu file dihapus. Tidak
@@ -627,9 +637,6 @@ public final class Store {
      *  "none" bebas, profil khusus harus profil itu yang terhubung,
      *  bersama memakai tunnel bersama / VPN sistem. */
     public static boolean isTunnelActiveForSlot(Context ctx, int slot) {
-        String manual = slotAccountProxy(ctx, slot);
-        if (!manual.isEmpty()
-                && !"direct".equalsIgnoreCase(manual.trim())) return true;
         String a = slotVpsAssignment(ctx, slot);
         if ("none".equals(a)) return true;
         // Keadaan sehat yang sama dengan kartu status (1.3.9):
@@ -945,7 +952,7 @@ public final class Store {
         String[] keys = {"name_", "nameAuto_", "color_", "fav_", "group_",
                 "groupColor_", "platform_", "token_", "tokenPct_",
                 "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_", "usageSource_", "vps_",
-                "note_", "tz_", "lang_", "region_", "proxy_",
+                "note_", "tz_", "lang_", "region_", "proxy_", "proxyIgnored_",
                 "cleanVideo_", "cleanVideoState_", "cleanVideoAt_"};
         for (String k : keys) p.remove(k + slot);
         saveSettings(ctx, p);
@@ -1453,11 +1460,6 @@ public final class Store {
             if ("1".equals(p.getProperty("region_" + i))) {
                 o.put("regionAuto", true);
             }
-            String proxy = p.getProperty("proxy_" + i);
-            if (proxy != null && !proxy.isEmpty()) {
-                // Kredensial proxy TIDAK ikut backup (disamarkan).
-                o.put("accountProxy", AccountProxyRelay.masked(proxy));
-            }
             if (o.length() > 1) slots.put(o);
         }
         root.put("slots", slots);
@@ -1559,13 +1561,8 @@ public final class Store {
                 if (o.optBoolean("regionAuto", false)) {
                     p.setProperty("region_" + slot, "1");
                 }
-                String proxy = o.optString("accountProxy", "");
-                // Proxy tersamar dari backup tidak dipulihkan sebagai
-                // proxy aktif (kredensialnya memang tidak ikut).
-                if (!proxy.isEmpty() && !proxy.contains("***")
-                        && AccountProxyRelay.parse(proxy) != null) {
-                    p.setProperty("proxy_" + slot, proxy);
-                }
+                // accountProxy di backup lama diabaikan permanen
+                // (1.3.13): jalur koneksi hanya lewat tab VPS.
             }
         }
         JSONArray tpls = root.optJSONArray("templates");
