@@ -209,6 +209,39 @@ public final class Store {
         return "1".equals(loadSettings(ctx).getProperty("wajib_vps"));
     }
 
+    /** Negara terpilih di tab VPS (kode Serendib, bawaan India). */
+    public static String vpsCountry(Context ctx) {
+        String v = loadSettings(ctx).getProperty("vps_country");
+        return v == null || v.isEmpty() ? "in" : v;
+    }
+
+    public static void setVpsCountry(Context ctx, String country) {
+        Properties p = loadSettings(ctx);
+        if (country == null || country.isEmpty()) {
+            p.remove("vps_country");
+        } else {
+            p.setProperty("vps_country", country);
+        }
+        saveSettings(ctx, p);
+    }
+
+    /** Sumber config terpilih di tab VPS (serendib/iboxz/morpheus). */
+    public static String vpsSource(Context ctx) {
+        String v = loadSettings(ctx).getProperty("vps_source");
+        return v == null || v.isEmpty() ? "serendib" : v;
+    }
+
+    public static void setVpsSource(Context ctx, String source) {
+        Properties p = loadSettings(ctx);
+        if (source == null || source.isEmpty()
+                || "serendib".equals(source)) {
+            p.remove("vps_source");
+        } else {
+            p.setProperty("vps_source", source);
+        }
+        saveSettings(ctx, p);
+    }
+
     public static void setWajibVps(Context ctx, boolean on) {
         Properties p = loadSettings(ctx);
         if (on) p.setProperty("wajib_vps", "1");

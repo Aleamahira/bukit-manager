@@ -68,18 +68,70 @@ public final class SerendibFetcher {
     private SerendibFetcher() {
     }
 
-    /** Negara reshuffle: India utama, lalu Singapura/Jepang/Belanda/Jerman. */
-    public static final String[] COUNTRIES = {"in", "sg", "jp", "nl", "de"};
+    /**
+     * Negara yang daftar config-nya tersedia di Serendib Nodes
+     * (diperiksa 30 Des 2026: halaman /country/<kode>/vless berisi
+     * config untuk kode-kode ini). Urutan: yang paling relevan
+     * untuk Muse dari Indonesia dulu.
+     */
+    public static final String[] COUNTRIES = {
+            "in", "sg", "jp", "kr", "hk", "tw", "th", "vn", "my",
+            "ae", "tr", "nl", "de", "gb", "fr", "it", "es", "pl",
+            "se", "ch", "at", "be", "cz", "dk", "fi", "ie", "no",
+            "pt", "ro", "ua", "za", "us", "ca", "br", "mx", "ar",
+            "cl", "co", "pe", "au", "nz"};
 
     public static String countryName(String code) {
         switch (code == null ? "" : code) {
             case "in": return "India";
             case "sg": return "Singapura";
             case "jp": return "Jepang";
+            case "kr": return "Korea Selatan";
+            case "hk": return "Hong Kong";
+            case "tw": return "Taiwan";
+            case "th": return "Thailand";
+            case "vn": return "Vietnam";
+            case "my": return "Malaysia";
+            case "ae": return "Uni Emirat Arab";
+            case "tr": return "Turki";
             case "nl": return "Belanda";
             case "de": return "Jerman";
+            case "gb": return "Inggris";
+            case "fr": return "Prancis";
+            case "it": return "Italia";
+            case "es": return "Spanyol";
+            case "pl": return "Polandia";
+            case "se": return "Swedia";
+            case "ch": return "Swiss";
+            case "at": return "Austria";
+            case "be": return "Belgia";
+            case "cz": return "Ceko";
+            case "dk": return "Denmark";
+            case "fi": return "Finlandia";
+            case "ie": return "Irlandia";
+            case "no": return "Norwegia";
+            case "pt": return "Portugal";
+            case "ro": return "Rumania";
+            case "ua": return "Ukraina";
+            case "za": return "Afrika Selatan";
+            case "us": return "Amerika Serikat";
+            case "ca": return "Kanada";
+            case "br": return "Brasil";
+            case "mx": return "Meksiko";
+            case "ar": return "Argentina";
+            case "cl": return "Chile";
+            case "co": return "Kolombia";
+            case "pe": return "Peru";
+            case "au": return "Australia";
+            case "nz": return "Selandia Baru";
             default: return code == null ? "" : code.toUpperCase();
         }
+    }
+
+    /** Label pemilih negara: bendera + nama. */
+    public static String countryLabel(String code) {
+        String flag = ConfigSources.flagEmoji(code);
+        return (flag.isEmpty() ? "" : flag + " ") + countryName(code);
     }
 
     /** Daftar config India untuk satu protokol, terurut ping terkecil. */

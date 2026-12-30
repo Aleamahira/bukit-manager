@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private int pendingPhotoSlot = 0;
     private String lastSerendibId = "";   // config terakhir dari tombol Tambahkan/Reshuffle
     private String lastSerendibProtocol = "vmess";
+    private String lastConfigLink = ""; // config terakhir sumber cadangan
     // Reshuffle otomatis bila Muse menolak server (maks. 8 config baru,
     // India dulu lalu Singapura/Jepang/Belanda/Jerman).
     private int autoReshuffleTries = 0;
@@ -1190,9 +1191,27 @@ public class MainActivity extends Activity {
         if (vpsNameBox == null) return;
         autoReshuffleInFlight = true;
         autoReshuffleTries++;
-        String[] seq = {"in", "in", "sg", "jp", "nl", "de", "sg", "jp"};
-        String country = seq[Math.min(autoReshuffleTries - 1,
-                seq.length - 1)];
+        // Negara terpilih dulu (2x), lalu negara cadangan, lalu
+        // lintas sumber config (iboxz, morpheusadam).
+        String chosen = Store.vpsCountry(this);
+        String chosenSource = Store.vpsSource(this);
+        java.util.List<String> seqList = new java.util.ArrayList<>();
+        seqList.add(chosen);
+        seqList.add(chosen);
+        for (String b : new String[]{"sg", "jp", "nl", "de"}) {
+            if (!b.equals(chosen)) seqList.add(b);
+        }
+        while (seqList.size() < 8) seqList.add(chosen);
+        String country = seqList.get(Math.min(autoReshuffleTries - 1,
+                seqList.size() - 1));
+        String source = chosenSource;
+        if (autoReshuffleTries == 7) {
+            source = ConfigSources.SOURCE_IBOXZ;
+            country = chosen;
+        } else if (autoReshuffleTries >= 8) {
+            source = ConfigSources.SOURCE_MORPHEUS;
+            country = chosen;
+        }
         String proto = autoReshuffleTries % 2 == 0
                 ? ("vmess".equals(lastSerendibProtocol)
                         ? "vless" : "vmess")
@@ -1203,8 +1222,8 @@ public class MainActivity extends Activity {
                 + " dari 8)…";
         vpsFetchStatus.setText(msg);
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-        fetchSerendib(country, proto, true, vpsNameBox, vpsImportBox,
-                vpsFetchStatus, true);
+        fetchConfig(source, country, proto, true, vpsNameBox,
+                vpsImportBox, vpsFetchStatus, true);
     }
 
     /** Lanjutkan rantai reshuffle setelah satu langkah gagal. */
@@ -1390,23 +1409,35 @@ public class MainActivity extends Activity {
         // --- panduan singkat (tanpa tutorial video) ---
         page.addView(sectionTitle("Panduan Cepat"));
         page.addView(bodyText(
-                "1. Ketuk \u201C+ VMess\u201D (atau \u201C+ VLESS\u201D) di "
-                        + "bawah \u2014 aplikasi mengambil config gratis "
-                        + "server India ping terkecil dari Serendib Nodes dan "
-                        + "mengisi kolom nama + tautan otomatis. Bila situs "
-                        + "meminta pemeriksaan singkat, selesaikan di jendela "
+                "1. Pilih negara dan sumber config di bawah, lalu ketuk "
+                        + "\u201C+ VMess\u201D (atau \u201C+ VLESS\u201D) "
+                        + "\u2014 aplikasi mengambil config gratis negara "
+                        + "terpilih dan mengisi kolom nama + tautan "
+                        + "otomatis. Bila situs Serendib meminta "
+                        + "pemeriksaan singkat, selesaikan di jendela "
                         + "yang muncul.\n"
                         + "2. Tidak cocok? Ketuk \u201C\uD83D\uDD00 Acak / "
-                        + "Reshuffle\u201D untuk config India lain secara "
-                        + "acak.\n"
+                        + "Reshuffle\u201D untuk config lain dari negara "
+                        + "dan sumber yang sama secara acak.\n"
                         + "3. Ketuk \u201CImpor & Simpan Profil\u201D, nyalakan "
                         + "saklar \u201CWajib lewat VPS\u201D, lalu ketuk "
                         + "\u201CHubungkan\u201D pada profil \u2014 tunnel "
                         + "langsung jalan dari dalam Bukit Manager, tanpa "
                         + "memasang aplikasi lain.\n"
                         + "4. Ketuk \u201CPeriksa IP keluar\u201D \u2014 "
-                        + "pastikan terbaca kota/negara server (mis. Mumbai, "
-                        + "India), lalu buka slot Muse.\n\n"
+                        + "pastikan terbaca kota/negara server terpilih, "
+                        + "lalu buka slot Muse.\n\n"
+                        + "Soal Urban VPN: Urban tidak menyediakan config/"
+                        + "endpoint terbuka untuk ditanam di aplikasi lain "
+                        + "\u2014 servernya hanya bisa dipakai lewat aplikasi/"
+                        + "ekstensi Urban sendiri, dan Android WebView tidak "
+                        + "bisa menjalankan ekstensi Chrome. Karena itu "
+                        + "Bukit Manager memakai config gratis Serendib "
+                        + "Nodes (utama) plus daftar publik iboxz dan "
+                        + "morpheusadam sebagai cadangan: pengalaman "
+                        + "pakainya sama \u2014 pilih negara, ketuk "
+                        + "Tambahkan, terhubung, tanpa install aplikasi "
+                        + "lain.\n\n"
                         + "Peringatan jujur: config gratis berarti server orang "
                         + "lain; lalu lintasmu melewati server itu. Pakai untuk "
                         + "kebutuhan region, jangan untuk perbankan/sandi penting, "
@@ -1414,7 +1445,7 @@ public class MainActivity extends Activity {
         Button serendib = Ui.pillButton(this, "Buka Serendib Nodes (manual)",
                 theme.sagePale, theme.dark ? theme.text : theme.primary);
         serendib.setOnClickListener(v -> openUrl(
-                "https://vpnlk.online/country/in/vmess", "Serendib Nodes"));
+                "https://vpnlk.online/country/" + Store.vpsCountry(this) + "/vmess", "Serendib Nodes"));
         page.addView(serendib, marginTop(12));
 
         // --- saklar wajib lewat VPS ---
@@ -1448,8 +1479,62 @@ public class MainActivity extends Activity {
 
         // --- impor tautan ---
         page.addView(sectionTitle("Tambah Profil"));
+        page.addView(bodyText(
+                "Pilih negara dan sumber config gratisnya. Serendib "
+                        + "Nodes sumber utama; iboxz dan morpheusadam "
+                        + "daftar subscription publik sebagai cadangan "
+                        + "bila Serendib kosong/gagal."));
+        HorizontalScrollView sourceScroll = new HorizontalScrollView(this);
+        sourceScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout sourceRow = new LinearLayout(this);
+        sourceRow.setOrientation(LinearLayout.HORIZONTAL);
+        String currentSource = Store.vpsSource(this);
+        for (int i = 0; i < ConfigSources.SOURCE_IDS.length; i++) {
+            final String sid = ConfigSources.SOURCE_IDS[i];
+            boolean activeSrc = sid.equals(currentSource);
+            Button b = Ui.pillButton(this, ConfigSources.SOURCE_LABELS[i],
+                    activeSrc ? theme.primary : theme.sagePale,
+                    activeSrc ? theme.onPrimary
+                            : (theme.dark ? theme.text : theme.primary));
+            b.setTextSize(12);
+            b.setOnClickListener(v -> {
+                Store.setVpsSource(this, sid);
+                showTab(2);
+            });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40));
+            if (i > 0) slp.leftMargin = Ui.dp(this, 8);
+            sourceRow.addView(b, slp);
+        }
+        sourceScroll.addView(sourceRow);
+        page.addView(sourceScroll, marginTop(8));
+        HorizontalScrollView countryScroll = new HorizontalScrollView(this);
+        countryScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout countryRow = new LinearLayout(this);
+        countryRow.setOrientation(LinearLayout.HORIZONTAL);
+        String currentCountry = Store.vpsCountry(this);
+        for (String code : SerendibFetcher.COUNTRIES) {
+            final String cc = code;
+            boolean activeCc = cc.equals(currentCountry);
+            Button b = Ui.pillButton(this,
+                    SerendibFetcher.countryLabel(cc),
+                    activeCc ? theme.primary : theme.sagePale,
+                    activeCc ? theme.onPrimary
+                            : (theme.dark ? theme.text : theme.primary));
+            b.setTextSize(12);
+            b.setOnClickListener(v -> {
+                Store.setVpsCountry(this, cc);
+                showTab(2);
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40));
+            clp.rightMargin = Ui.dp(this, 8);
+            countryRow.addView(b, clp);
+        }
+        countryScroll.addView(countryRow);
+        page.addView(countryScroll, marginTop(8));
         EditText nameBox = Ui.input(this, theme,
-                "Nama profil (mis. VMess India) \u2014 opsional");
+                "Nama profil (mis. VMess " + SerendibFetcher.countryName(Store.vpsCountry(this)) + ") \u2014 opsional");
         nameBox.setSingleLine(true);
         EditText importBox = Ui.input(this, theme,
                 "Tempel tautan vmess:// atau vless:// di sini");
@@ -1467,8 +1552,9 @@ public class MainActivity extends Activity {
                     i == 2 ? theme.primary : theme.sagePale,
                     i == 2 ? theme.onPrimary
                             : (theme.dark ? theme.text : theme.primary));
-            addBtn.setOnClickListener(v -> fetchSerendib(proto, false,
-                    nameBox, importBox, fetchStatus));
+            addBtn.setOnClickListener(v -> fetchConfig(
+                    Store.vpsSource(this), Store.vpsCountry(this), proto,
+                    false, nameBox, importBox, fetchStatus, false));
             LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0,
                     Ui.dp(this, 44), 1f);
             if (i > 0) addLp.leftMargin = Ui.dp(this, 8);
@@ -1476,10 +1562,13 @@ public class MainActivity extends Activity {
         }
         page.addView(addRow, marginTop(8));
         Button reshuffle = Ui.pillButton(this,
-                "\uD83D\uDD00  Acak / Reshuffle config India",
+                "\uD83D\uDD00  Acak / Reshuffle config "
+                        + SerendibFetcher.countryName(Store.vpsCountry(this)),
                 theme.sagePale, theme.dark ? theme.text : theme.primary);
-        reshuffle.setOnClickListener(v -> fetchSerendib(
-                lastSerendibProtocol, true, nameBox, importBox, fetchStatus));
+        reshuffle.setOnClickListener(v -> fetchConfig(
+                Store.vpsSource(this), Store.vpsCountry(this),
+                lastSerendibProtocol, true, nameBox, importBox,
+                fetchStatus, false));
         LinearLayout.LayoutParams reshuffleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
         reshuffleLp.topMargin = Ui.dp(this, 8);
@@ -1759,6 +1848,111 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    /**
+     * Ambil config dari sumber terpilih (1.3.4): Serendib Nodes
+     * (utama, lewat jendela pemeriksaan situs) atau daftar
+     * subscription publik cadangan iboxz/morpheusadam (tautan
+     * terbuka, langsung terisi). Negara mengikuti pemilih negara.
+     */
+    private void fetchConfig(String source, String country,
+                             String protocol, boolean reshuffle,
+                             EditText nameBox, EditText importBox,
+                             TextView status, boolean autoConnect) {
+        if (ConfigSources.SOURCE_SERENDIB.equals(source)) {
+            fetchSerendib(country, protocol, reshuffle, nameBox,
+                    importBox, status, autoConnect);
+        } else {
+            fetchBackupSource(source, country, protocol, reshuffle,
+                    nameBox, importBox, status, autoConnect);
+        }
+    }
+
+    private void fetchBackupSource(String source, String country,
+                                   String protocol, boolean reshuffle,
+                                   EditText nameBox, EditText importBox,
+                                   TextView status, boolean autoConnect) {
+        String label = ConfigSources.sourceLabel(source);
+        String countryLabel = SerendibFetcher.countryName(country);
+        status.setText((reshuffle ? "Mengacak" : "Mengambil")
+                + " config " + countryLabel + " dari " + label + "\u2026");
+        new Thread(() -> {
+            try {
+                ConfigSources.Pick pick = ConfigSources.fetchPick(
+                        source, protocol, country, autoConnect,
+                        reshuffle ? lastConfigLink : null);
+                runOnUiThread(() -> {
+                    lastConfigLink = pick.link;
+                    lastSerendibProtocol = protocol;
+                    nameBox.setText(pick.name);
+                    importBox.setText(pick.link);
+                    status.setText("Terisi otomatis: " + pick.name
+                            + ". Ketuk Impor & Simpan Profil, lalu "
+                            + "Hubungkan. Tidak cocok? Ketuk Acak / "
+                            + "Reshuffle.");
+                    Toast.makeText(this, "Config terisi otomatis: "
+                            + pick.name, Toast.LENGTH_LONG).show();
+                    if (autoConnect) {
+                        try {
+                            VpsProfile parsed = VpsProfile.parse(pick.link);
+                            parsed.name = pick.name;
+                            VpsProfile.StoreData data =
+                                    VpsProfile.load(this);
+                            VpsProfile existing = null;
+                            for (VpsProfile e : data.profiles) {
+                                if (e.link.equals(parsed.link)) {
+                                    existing = e;
+                                }
+                            }
+                            if (existing == null) {
+                                data.profiles.add(parsed);
+                                existing = parsed;
+                            }
+                            data.activeId = existing.id;
+                            VpsProfile.save(this, data);
+                            status.setText("Menghubungkan otomatis: "
+                                    + existing.name
+                                    + " \u2014 menguji Muse\u2026");
+                            autoReshuffleInFlight = false;
+                            autoReshufflePendingProfileId = existing.id;
+                            String assign = autoReshuffleReturnSlot > 0
+                                    ? Store.slotVpsAssignment(this,
+                                            autoReshuffleReturnSlot)
+                                    : "";
+                            if (!assign.isEmpty()
+                                    && !"none".equals(assign)) {
+                                Store.setSlotVpsAssignment(this,
+                                        autoReshuffleReturnSlot,
+                                        existing.id);
+                                VpsTunnelService.connectProfile(this,
+                                        existing.id);
+                            } else {
+                                VpsTunnelService.connect(this,
+                                        existing.id);
+                            }
+                        } catch (Exception e) {
+                            continueAutoReshuffle("Gagal menyimpan/"
+                                    + "menghubungkan config cadangan: "
+                                    + e.getMessage() + ".");
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    String why = "Gagal mengambil config " + label
+                            + ": " + (e.getMessage() == null
+                                    ? "jaringan?" : e.getMessage());
+                    status.setText(why);
+                    if (autoConnect) {
+                        continueAutoReshuffle(why + ".");
+                    } else {
+                        Toast.makeText(this, why + " Kolom tetap bisa "
+                                + "diisi manual.", Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
+    }
 
     /**
      * Tombol Tambahkan / Reshuffle (1.2.5): ambil daftar config India

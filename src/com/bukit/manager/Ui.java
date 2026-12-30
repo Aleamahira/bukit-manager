@@ -747,65 +747,6 @@ public final class Ui {
                         + "Kredensial tidak ikut backup (disamarkan).",
                 11, th.textMuted, false), topMargin(ctx, 6));
 
-        // Cari proxy gratis (1.3.3) seperti pilihan proxy per akun
-        // Muse Switcher: daftar publik Geonode (India/Singapura/
-        // Jepang/Belanda/Jerman), kandidat diuji ke muse.ai, yang
-        // lolos mengisi kolom Account Proxy otomatis.
-        LinearLayout freeRow = new LinearLayout(ctx);
-        freeRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button findFree = pillButton(ctx, "Cari proxy gratis",
-                th.primary, th.onPrimary);
-        findFree.setTextSize(12);
-        Button reshuffleFree = pillButton(ctx,
-                "\uD83D\uDD00 Reshuffle proxy", th.sagePale, th.text);
-        reshuffleFree.setTextSize(12);
-        LinearLayout.LayoutParams frLp = new LinearLayout.LayoutParams(
-                0, dp(ctx, 42), 1f);
-        frLp.rightMargin = dp(ctx, 6);
-        freeRow.addView(findFree, frLp);
-        freeRow.addView(reshuffleFree, new LinearLayout.LayoutParams(
-                0, dp(ctx, 42), 1f));
-        box.addView(freeRow, topMargin(ctx, 8));
-        TextView freeStatus = text(ctx, "", 11, th.textMuted, false);
-        freeStatus.setVisibility(android.view.View.GONE);
-        box.addView(freeStatus, topMargin(ctx, 6));
-        box.addView(text(ctx,
-                "\u26A0 Proxy gratis pihak ketiga bisa lambat/tidak "
-                        + "stabil dan lalu lintas slot ini melewati "
-                        + "server orang lain \u2014 gunakan hanya untuk "
-                        + "akun yang rela risikonya. Config VPS "
-                        + "Serendib di tab VPS tetap pilihan utama.",
-                11, th.textMuted, false), topMargin(ctx, 6));
-        android.view.View.OnClickListener findFreeClick = v -> {
-            findFree.setEnabled(false);
-            reshuffleFree.setEnabled(false);
-            freeStatus.setVisibility(android.view.View.VISIBLE);
-            freeStatus.setText("Mencari proxy gratis\u2026");
-            FreeProxyFinder.find(proxyInput.getText().toString().trim(),
-                    new FreeProxyFinder.Callback() {
-                        @Override public void onProgress(String m) {
-                            freeStatus.setText(m);
-                        }
-                        @Override public void onFound(String url,
-                                                      String detail) {
-                            proxyInput.setText(url);
-                            freeStatus.setText("Proxy gratis terisi: "
-                                    + url + " (" + detail + "). "
-                                    + "Ketuk Simpan untuk memakai di "
-                                    + "slot ini.");
-                            findFree.setEnabled(true);
-                            reshuffleFree.setEnabled(true);
-                        }
-                        @Override public void onFailed(String m) {
-                            freeStatus.setText(m);
-                            findFree.setEnabled(true);
-                            reshuffleFree.setEnabled(true);
-                        }
-                    });
-        };
-        findFree.setOnClickListener(findFreeClick);
-        reshuffleFree.setOnClickListener(findFreeClick);
-
         // Paste Cookies (opsional) ala Muse Switcher (1.3.2).
         TextView cookieLabel = text(ctx, "Paste Cookies (opsional)", 13,
                 th.textMuted, true);

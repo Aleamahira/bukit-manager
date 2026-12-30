@@ -12,6 +12,41 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.4
+
+- **Proxy gratis per akun dihapus, VPS dimaksimalkan** — tombol
+  "Cari proxy gratis"/"Reshuffle proxy" (1.3.3) di dialog Edit slot
+  dihapus sesuai permintaan; Account Proxy manual dan pilihan ala
+  Muse Switcher lain (alias, note, Lock Timezone, Paste Cookies)
+  tetap ada. Semua config gratis kini lewat tab VPS.
+- **Pilihan negara di tab VPS** — chip negara geser samping:
+  India, Singapura, Jepang, Korea Selatan, Hong Kong, Taiwan,
+  Thailand, Vietnam, Malaysia, Uni Emirat Arab, Turki, Belanda,
+  Jerman, Inggris, Prancis, Italia, Spanyol, Polandia, Swedia,
+  Swiss, Austria, Belgia, Ceko, Denmark, Finlandia, Irlandia,
+  Norwegia, Portugal, Rumania, Ukraina, Afrika Selatan, Amerika
+  Serikat, Kanada, Brasil, Meksiko, Argentina, Chile, Kolombia,
+  Peru, Australia, Selandia Baru (negara yang daftar config
+  Serendib Nodes-nya terisi saat diperiksa 30 Des 2026). Tombol
+  Tambahkan/Reshuffle mengambil config negara terpilih, nama
+  profil mengikuti negara, dan pilihan tersimpan.
+- **Sumber config cadangan** — selain Serendib Nodes (utama), ada
+  pilihan sumber daftar subscription publik iboxz
+  (free-v2ray-collector) dan morpheusadam (v2ray-config bundel
+  top teruji). Keduanya daftar terbuka untuk diimpor klien
+  V2Ray/Xray; kandidat disaring protokol + negara dari remark
+  config dan divalidasi parser sebelum terisi otomatis.
+  Reshuffle otomatis menghormati negara terpilih dulu, lalu
+  negara cadangan, dan dua percobaan terakhir lintas sumber
+  (iboxz lalu morpheusadam).
+- **Soal Urban VPN** — diteliti: Urban tidak menyediakan
+  config/endpoint terbuka untuk ditanam di aplikasi lain;
+  servernya hanya bisa dipakai lewat aplikasi/ekstensi Urban
+  sendiri, dan Android WebView tidak bisa menjalankan ekstensi
+  Chrome. Jadi tidak ada jalur sah tanpa install; pengalaman
+  pakainya digantikan config gratis per negara di atas: pilih
+  negara, ketuk Tambahkan, terhubung, tanpa aplikasi lain.
+
 ## Baru di 1.3.3
 
 - **Error proxy memicu pemulihan otomatis** — `ERR_PROXY_CONNECTION_FAILED`
@@ -23,7 +58,7 @@ pengguna sendiri.
   tunnel terhubung/menghubungkan atau saklar Wajib VPS — bukan port
   proxy terbaca aktif, karena saat core mati heartbeat basi dan port
   terbaca 0 padahal tunnel seharusnya jalan.
-- **Cari proxy gratis di Account Proxy** — tombol "Cari proxy gratis"
+- **Cari proxy gratis di Account Proxy** (dihapus di 1.3.4) — tombol "Cari proxy gratis"
   + "Reshuffle proxy" di dialog Edit slot mengambil daftar proxy
   HTTP/HTTPS publik dari API Geonode (negara diutamakan India,
   Singapura, Jepang, Belanda, Jerman; daftar di-cache 10 menit),
