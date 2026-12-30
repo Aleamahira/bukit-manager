@@ -180,7 +180,8 @@ public final class VpsTunnel {
     /**
      * Tunnel dianggap aktif bila file keadaan bilang terhubung DAN
      * heartbeat-nya segar (service menulis ulang tiap 10 detik selama
-     * core hidup). JANGAN memeriksa port dengan socket di sini:
+     * core hidup; jendela 90 detik sejak 1.3.5 agar jeda doze/MIUI
+     * tidak membuat layar tahan muncul padahal tunnel diaktifkan). JANGAN memeriksa port dengan socket di sini:
      * isActive dipanggil dari thread UI, dan socket di thread UI
      * selalu gagal di Android (NetworkOnMainThreadException) —
      * itulah sebab status dulu selalu "Belum terhubung" dan layar
@@ -189,7 +190,7 @@ public final class VpsTunnel {
     public static boolean isActive(Context ctx) {
         State s = readState(ctx);
         return s.running && "connected".equals(s.phase)
-                && System.currentTimeMillis() - s.heartbeatAt < 45000;
+                && System.currentTimeMillis() - s.heartbeatAt < 90000;
     }
 
     public static boolean isConnecting(Context ctx) {
@@ -204,7 +205,7 @@ public final class VpsTunnel {
         if (profileId.equals(s.profileId) && isActive(ctx)) return true;
         JSONObject e = s.profiles.optJSONObject(profileId);
         return e != null && "connected".equals(e.optString("phase"))
-                && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 45000;
+                && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 90000;
     }
 
     public static JSONObject profileState(Context ctx, String profileId) {
@@ -218,7 +219,7 @@ public final class VpsTunnel {
         while (it.hasNext()) {
             JSONObject e = s.profiles.optJSONObject(it.next());
             if (e != null && "connected".equals(e.optString("phase"))
-                    && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 45000) n++;
+                    && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 90000) n++;
         }
         return n;
     }

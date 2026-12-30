@@ -206,9 +206,10 @@ public abstract class SlotActivity extends Activity {
         TextView msg = Ui.text(this,
                 "Saklar \u201CWajib lewat VPS\u201D menyala, tetapi tunnel "
                         + "belum aktif, jadi slot ini tidak dibuka lewat jalur "
-                        + "biasa. Hubungkan profil VPS dulu di tab VPS "
-                        + "dashboard (tombol Hubungkan, tanpa aplikasi lain), "
-                        + "lalu kembali dan periksa lagi.",
+                        + "biasa. Ketuk Hubungkan sekarang untuk menghubungkan "
+                        + "profil aktif (atau mengacak config lain bila gagal) "
+                        + "langsung dari layar ini; slot terbuka otomatis "
+                        + "setelah tunnel lolos uji.",
                 14, theme.textMuted, false);
         msg.setGravity(Gravity.CENTER);
         msg.setLineSpacing(0, 1.35f);
@@ -217,12 +218,28 @@ public abstract class SlotActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         msgLp.topMargin = Ui.dp(this, 12);
         page.addView(msg, msgLp);
-        Button retry = Ui.pillButton(this, "Periksa lagi", theme.primary,
-                theme.onPrimary);
+        Button connectNow = Ui.pillButton(this, "Hubungkan sekarang",
+                theme.primary, theme.onPrimary);
+        connectNow.setOnClickListener(v -> {
+            connectNow.setEnabled(false);
+            connectNow.setText("Menghubungkan\u2026");
+            if (!triggerAutoReshuffle("hubungkan dari layar tahan", true)) {
+                connectNow.setEnabled(true);
+                connectNow.setText("Hubungkan sekarang");
+                Toast.makeText(this, "Tidak bisa memulai koneksi dari sini; "
+                        + "periksa profil di tab VPS", Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams connectLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
+        connectLp.topMargin = Ui.dp(this, 20);
+        page.addView(connectNow, connectLp);
+        Button retry = Ui.pillButton(this, "Periksa lagi", theme.sagePale,
+                theme.dark ? theme.text : theme.primary);
         retry.setOnClickListener(v -> recreate());
         LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
-        retryLp.topMargin = Ui.dp(this, 20);
+        retryLp.topMargin = Ui.dp(this, 10);
         page.addView(retry, retryLp);
         Button back = Ui.pillButton(this, "Kembali ke Dashboard",
                 theme.sagePale, theme.dark ? theme.text : theme.primary);
@@ -232,6 +249,22 @@ public abstract class SlotActivity extends Activity {
         backLp.topMargin = Ui.dp(this, 10);
         page.addView(back, backLp);
         setContentView(page);
+        // Sinkronisasi layar tahan (1.3.5): periksa berkala; begitu
+        // tunnel terbukti aktif (mis. selesai menghubungkan di latar),
+        // slot dibuka otomatis tanpa user menekan Periksa lagi.
+        android.os.Handler poll = new android.os.Handler(
+                android.os.Looper.getMainLooper());
+        poll.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (Store.isTunnelActiveForSlot(SlotActivity.this,
+                        slotNumber())) {
+                    recreate();
+                    return;
+                }
+                poll.postDelayed(this, 3000);
+            }
+        }, 3000);
     }
 
     @Override
@@ -957,8 +990,12 @@ public abstract class SlotActivity extends Activity {
      * pesan jelas).
      */
     private boolean triggerAutoReshuffle(String reason) {
+        return triggerAutoReshuffle(reason, false);
+    }
+
+    private boolean triggerAutoReshuffle(String reason, boolean force) {
         long now = System.currentTimeMillis();
-        if (now - lastAutoReshuffleTriggerAt
+        if (!force && now - lastAutoReshuffleTriggerAt
                 < AUTO_RESHUFFLE_COOLDOWN_MS) return false;
         // Tunnel harus memang diharapkan aktif: fase keadaan
         // terhubung/menghubungkan, atau saklar Wajib VPS menyala

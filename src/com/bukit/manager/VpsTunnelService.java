@@ -229,6 +229,7 @@ public class VpsTunnelService extends Service {
     }
 
     private volatile boolean heartbeatOn = false;
+    private int reviveAttempts = 0;
 
     /**
      * Selama core hidup: segarkan heartbeat file keadaan tiap 10
@@ -249,7 +250,45 @@ public class VpsTunnelService extends Service {
                 }
                 if (!heartbeatOn) break;
                 int alive = VpsTunnel.heartbeatProfiles(this);
+                if (alive > 0) reviveAttempts = 0;
                 if (alive == 0 && !VpsTunnel.coreRunning()) {
+                    // Core mati sendiri (dibunuh Android/MIUI atau
+                    // putus diam-diam) padahal saklar Wajib VPS
+                    // menyala (1.3.5): hidupkan kembali profil aktif
+                    // otomatis, maks. 3 percobaan, status terlihat di
+                    // notifikasi + file keadaan. Tanpa saklar, berhenti
+                    // seperti sebelumnya.
+                    if (Store.wajibVps(this) && reviveAttempts < 3) {
+                        reviveAttempts++;
+                        startForegroundWith("Tunnel terputus, "
+                                + "menghidupkan kembali ("
+                                + reviveAttempts + "/3)\u2026");
+                        try {
+                            VpsProfile.StoreData data =
+                                    VpsProfile.load(this);
+                            VpsProfile target = null;
+                            for (VpsProfile pr : data.profiles) {
+                                if (pr.id.equals(data.activeId)) target = pr;
+                            }
+                            if (target == null && !data.profiles.isEmpty()) {
+                                target = data.profiles.get(0);
+                            }
+                            if (target == null) throw new Exception(
+                                    "Belum ada profil VPS tersimpan.");
+                            VpsTunnel.connect(this, target);
+                            reviveAttempts = 0;
+                            startForegroundWith("Terhubung kembali: "
+                                    + target.name);
+                            continue;
+                        } catch (Exception e) {
+                            VpsTunnel.writeError(this, "",
+                                    "Tunnel terputus dan gagal "
+                                    + "dihidupkan kembali ("
+                                    + reviveAttempts + "/3): "
+                                    + e.getMessage());
+                            if (reviveAttempts < 3) continue;
+                        }
+                    }
                     heartbeatOn = false;
                     stopForeground(true);
                     stopSelf();

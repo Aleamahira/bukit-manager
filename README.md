@@ -12,6 +12,19 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.5
+
+- **Tombol "Hubungkan sekarang" di layar tahan Wajib lewat VPS** —
+  menghubungkan profil aktif (atau mengacak config lain bila gagal)
+  langsung dari layar tahan, lalu slot terbuka otomatis setelah
+  tunnel lolos uji. Layar tahan juga memeriksa berkala dan membuka
+  slot sendiri begitu tunnel terbukti aktif.
+- **Sinkronisasi status tunnel** — jendela heartbeat diperlebar
+  45→90 detik agar jeda doze/MIUI tidak membuat layar tahan muncul
+  padahal tunnel diaktifkan. Bila core mati sendiri saat saklar
+  Wajib VPS menyala, service menghidupkan kembali profil aktif
+  otomatis (maks. 3 percobaan, status di notifikasi + kartu VPS).
+
 ## Baru di 1.3.4
 
 - **Proxy gratis per akun dihapus, VPS dimaksimalkan** — tombol
