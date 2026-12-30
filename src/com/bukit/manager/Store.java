@@ -309,6 +309,85 @@ public final class Store {
         saveSettings(ctx, p);
     }
 
+    // ---------- preset wilayah mengikuti negara VPS (1.3.7) ----------
+    /** Bahasa halaman slot ini ("" = ikuti sistem perangkat). */
+    public static String slotLanguage(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("lang_" + slot);
+        return v == null ? "" : v;
+    }
+    public static void setSlotLanguage(Context ctx, int slot, String lang) {
+        Properties p = loadSettings(ctx);
+        if (lang == null || lang.isEmpty()) p.remove("lang_" + slot);
+        else p.setProperty("lang_" + slot, lang);
+        saveSettings(ctx, p);
+    }
+    /** Preset wilayah otomatis mengikuti negara VPS terpilih. */
+    public static boolean slotRegionAuto(Context ctx, int slot) {
+        return "1".equals(loadSettings(ctx).getProperty("region_" + slot));
+    }
+    public static void setSlotRegionAuto(Context ctx, int slot, boolean on) {
+        Properties p = loadSettings(ctx);
+        if (on) p.setProperty("region_" + slot, "1");
+        else p.remove("region_" + slot);
+        saveSettings(ctx, p);
+    }
+    /** Preset {timezone, bahasa} untuk kode negara VPS. */
+    public static String[] regionPreset(String country) {
+        switch (country == null ? "" : country.toLowerCase()) {
+            case "in": return new String[]{"Asia/Kolkata", "en-IN"};
+            case "sg": return new String[]{"Asia/Singapore", "en-SG"};
+            case "jp": return new String[]{"Asia/Tokyo", "ja-JP"};
+            case "kr": return new String[]{"Asia/Seoul", "ko-KR"};
+            case "hk": return new String[]{"Asia/Hong_Kong", "en-HK"};
+            case "tw": return new String[]{"Asia/Taipei", "zh-TW"};
+            case "th": return new String[]{"Asia/Bangkok", "th-TH"};
+            case "vn": return new String[]{"Asia/Ho_Chi_Minh", "vi-VN"};
+            case "my": return new String[]{"Asia/Kuala_Lumpur", "en-MY"};
+            case "ae": return new String[]{"Asia/Dubai", "en-AE"};
+            case "tr": return new String[]{"Europe/Istanbul", "tr-TR"};
+            case "nl": return new String[]{"Europe/Amsterdam", "nl-NL"};
+            case "de": return new String[]{"Europe/Berlin", "de-DE"};
+            case "gb": return new String[]{"Europe/London", "en-GB"};
+            case "fr": return new String[]{"Europe/Paris", "fr-FR"};
+            case "it": return new String[]{"Europe/Rome", "it-IT"};
+            case "es": return new String[]{"Europe/Madrid", "es-ES"};
+            case "pl": return new String[]{"Europe/Warsaw", "pl-PL"};
+            case "se": return new String[]{"Europe/Stockholm", "sv-SE"};
+            case "ch": return new String[]{"Europe/Zurich", "de-CH"};
+            case "at": return new String[]{"Europe/Vienna", "de-AT"};
+            case "be": return new String[]{"Europe/Brussels", "nl-BE"};
+            case "cz": return new String[]{"Europe/Prague", "cs-CZ"};
+            case "dk": return new String[]{"Europe/Copenhagen", "da-DK"};
+            case "fi": return new String[]{"Europe/Helsinki", "fi-FI"};
+            case "ie": return new String[]{"Europe/Dublin", "en-IE"};
+            case "no": return new String[]{"Europe/Oslo", "nb-NO"};
+            case "pt": return new String[]{"Europe/Lisbon", "pt-PT"};
+            case "ro": return new String[]{"Europe/Bucharest", "ro-RO"};
+            case "ua": return new String[]{"Europe/Kyiv", "uk-UA"};
+            case "za": return new String[]{"Africa/Johannesburg", "en-ZA"};
+            case "us": return new String[]{"America/New_York", "en-US"};
+            case "ca": return new String[]{"America/Toronto", "en-CA"};
+            case "br": return new String[]{"America/Sao_Paulo", "pt-BR"};
+            case "mx": return new String[]{"America/Mexico_City", "es-MX"};
+            case "ar": return new String[]{"America/Argentina/Buenos_Aires", "es-AR"};
+            case "cl": return new String[]{"America/Santiago", "es-CL"};
+            case "co": return new String[]{"America/Bogota", "es-CO"};
+            case "pe": return new String[]{"America/Lima", "es-PE"};
+            case "au": return new String[]{"Australia/Sydney", "en-AU"};
+            case "nz": return new String[]{"Pacific/Auckland", "en-NZ"};
+            default: return new String[]{"Asia/Kolkata", "en-IN"};
+        }
+    }
+    /** Timezone efektif: preset wilayah menang atas kunci manual. */
+    public static String effectiveTimezone(Context ctx, int slot) {
+        if (slotRegionAuto(ctx, slot)) return regionPreset(vpsCountry(ctx))[0];
+        return slotTimezone(ctx, slot);
+    }
+    public static String effectiveLanguage(Context ctx, int slot) {
+        if (slotRegionAuto(ctx, slot)) return regionPreset(vpsCountry(ctx))[1];
+        return slotLanguage(ctx, slot);
+    }
+
     /** Account Proxy manual slot ini ("" = ikut VPS/tunnel bersama). */
     public static String slotAccountProxy(Context ctx, int slot) {
         String v = loadSettings(ctx).getProperty("proxy_" + slot);
@@ -680,7 +759,7 @@ public final class Store {
         String[] keys = {"name_", "nameAuto_", "color_", "fav_", "group_",
                 "groupColor_", "platform_", "token_", "tokenPct_",
                 "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_", "usageSource_", "vps_",
-                "note_", "tz_", "proxy_"};
+                "note_", "tz_", "lang_", "region_", "proxy_"};
         for (String k : keys) p.remove(k + slot);
         saveSettings(ctx, p);
         File avatar = avatarFile(ctx, slot);
@@ -1182,6 +1261,11 @@ public final class Store {
             if (note != null && !note.isEmpty()) o.put("note", note);
             String tz = p.getProperty("tz_" + i);
             if (tz != null && !tz.isEmpty()) o.put("timezone", tz);
+            String lang = p.getProperty("lang_" + i);
+            if (lang != null && !lang.isEmpty()) o.put("language", lang);
+            if ("1".equals(p.getProperty("region_" + i))) {
+                o.put("regionAuto", true);
+            }
             String proxy = p.getProperty("proxy_" + i);
             if (proxy != null && !proxy.isEmpty()) {
                 // Kredensial proxy TIDAK ikut backup (disamarkan).
@@ -1227,6 +1311,7 @@ public final class Store {
                     || k.startsWith("platform_") || k.startsWith("token_")
                     || k.startsWith("tokenPct_") || k.startsWith("vps_")
                     || k.startsWith("note_") || k.startsWith("tz_")
+                    || k.startsWith("lang_") || k.startsWith("region_")
                     || k.startsWith("proxy_")
                     || k.startsWith("template_") || k.equals("theme")) {
                 remove.add(k);
@@ -1282,6 +1367,11 @@ public final class Store {
                 if (!note.isEmpty()) p.setProperty("note_" + slot, note);
                 String tz = o.optString("timezone", "");
                 if (!tz.isEmpty()) p.setProperty("tz_" + slot, tz);
+                String lang = o.optString("language", "");
+                if (!lang.isEmpty()) p.setProperty("lang_" + slot, lang);
+                if (o.optBoolean("regionAuto", false)) {
+                    p.setProperty("region_" + slot, "1");
+                }
                 String proxy = o.optString("accountProxy", "");
                 // Proxy tersamar dari backup tidak dipulihkan sebagai
                 // proxy aktif (kredensialnya memang tidak ikut).

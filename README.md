@@ -12,6 +12,26 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.7
+
+- **Preset wilayah mengikuti negara VPS** — dialog Edit slot kini
+  punya pilihan Bahasa halaman, centang "Preset wilayah mengikuti
+  negara VPS", dan tombol satu ketuk "Mode wilayah <negara>"
+  (mis. India → timezone Asia/Kolkata + bahasa en-IN; Singapura →
+  Asia/Singapore + en-SG; Jepang → Asia/Tokyo + ja-JP; 41 negara
+  tab VPS terpetakan). Sebelumnya slot tanpa Lock Timezone membaca
+  timezone + bahasa perangkat (mis. Asia/Jakarta + id-ID) walau IP
+  keluar tunnel Mumbai, sehingga sinyal wilayah halaman tidak
+  selaras dengan IP. Preset mengunci timezone
+  (Intl.DateTimeFormat + getTimezoneOffset) dan bahasa halaman
+  (navigator.language/languages) sejak document-start; header
+  Accept-Language WebView tidak punya API per slot. Geolokasi
+  WebView kini dimatikan eksplisit. Kartu status tab VPS
+  menyarankan preset ini saat tunnel terhubung. Ini menyelaraskan
+  sinyal wilayah, bukan jaminan fitur wilayah akun terbuka —
+  kunci wilayah bisa juga melekat pada akunnya.
+- Preset/bahasa ikut backup pengaturan dan terhapus saat reset slot.
+
 ## Baru di 1.3.6
 
 - **Jendela pemeriksaan Serendib lewat jalur biasa** — proses utama

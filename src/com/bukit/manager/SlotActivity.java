@@ -91,7 +91,7 @@ public abstract class SlotActivity extends Activity {
         return Store.slotVpsAssignment(this, slotNumber()) + "|"
                 + VpsTunnel.slotProxyPort(this, slotNumber()) + "|"
                 + Store.slotAccountProxy(this, slotNumber()) + "|"
-                + Store.slotTimezone(this, slotNumber());
+                + Store.effectiveTimezone(this, slotNumber());
     }
 
     // Tombol menu melayang kecil + panelnya (tidak tampil terus-menerus).
@@ -722,6 +722,8 @@ public abstract class SlotActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // Geolokasi dimatikan: slot tidak mengirim posisi perangkat.
+        s.setGeolocationEnabled(false);
         // Samarkan penanda WebView agar halaman login tidak menolak.
         String ua = s.getUserAgentString();
         if (ua != null) s.setUserAgentString(ua.replace("; wv", ""));
@@ -746,8 +748,10 @@ public abstract class SlotActivity extends Activity {
                         == Store.PLATFORM_MUSE) {
                     docJs.append(quotaHookJs()).append(";");
                 }
-                String tz = Store.slotTimezone(this, slotNumber());
+                String tz = Store.effectiveTimezone(this, slotNumber());
                 if (!tz.isEmpty()) docJs.append(timezoneJs(tz)).append(";");
+                String lang = Store.effectiveLanguage(this, slotNumber());
+                if (!lang.isEmpty()) docJs.append(languageJs(lang)).append(";");
                 if (docJs.length() > 0) {
                     androidx.webkit.WebViewCompat
                             .addDocumentStartJavaScript(webView,
@@ -783,10 +787,15 @@ public abstract class SlotActivity extends Activity {
                 // Pasang hook kuota sedini mungkin agar respons kuota
                 // awal halaman ikut tertangkap (1.3.1).
                 installQuotaHook();
-                String tz = Store.slotTimezone(SlotActivity.this,
+                String tz = Store.effectiveTimezone(SlotActivity.this,
                         slotNumber());
                 if (!tz.isEmpty()) {
                     view.evaluateJavascript(timezoneJs(tz), null);
+                }
+                String lang = Store.effectiveLanguage(SlotActivity.this,
+                        slotNumber());
+                if (!lang.isEmpty()) {
+                    view.evaluateJavascript(languageJs(lang), null);
                 }
                 // Penjaga halaman putih: bila 25 detik halaman belum
                 // selesai dan tunnel ternyata mati, cabut proxy dan
@@ -1050,6 +1059,26 @@ public abstract class SlotActivity extends Activity {
                 + "(+parts.hour)%24,+parts.minute,+parts.second);"
                 + "return Math.round((this.getTime()-asUTC)/60000);"
                 + "}catch(e){return 0;}};"
+                + "}catch(e){}})()";
+    }
+
+    /**
+     * Bahasa halaman slot (1.3.7): override navigator.language/
+     * languages sejak document-start agar sinyal bahasa halaman
+     * mengikuti preset wilayah, bukan bahasa perangkat. Header
+     * Accept-Language WebView tidak punya API per slot, jadi yang
+     * diubah sinyal yang dibaca halaman lewat JavaScript.
+     */
+    private String languageJs(String lang) {
+        String base = lang.contains("-")
+                ? lang.substring(0, lang.indexOf('-')) : lang;
+        return "(function(){try{var L='" + lang + "';"
+                + "if(window.__bukitLang===L)return;window.__bukitLang=L;"
+                + "Object.defineProperty(navigator,'language',"
+                + "{get:function(){return L;},configurable:true});"
+                + "Object.defineProperty(navigator,'languages',"
+                + "{get:function(){return [L,'" + base + "','en'];},"
+                + "configurable:true});"
                 + "}catch(e){}})()";
     }
 

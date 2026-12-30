@@ -541,6 +541,73 @@ public final class Ui {
         box.addView(tzBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 42)));
 
+        // Bahasa halaman + preset wilayah mengikuti negara VPS (1.3.7).
+        // Tanpa ini halaman membaca timezone + bahasa perangkat
+        // (Asia/Jakarta + id-ID) walau IP keluar Mumbai.
+        final String[] langIds = {"", "en-IN", "en-US", "en-SG", "ja-JP", "id-ID"};
+        final String[] langLabels = {"Ikuti sistem (bawaan)",
+                "English (India) en-IN", "English (US) en-US",
+                "English (Singapore) en-SG", "Japanese ja-JP",
+                "Bahasa Indonesia id-ID"};
+        TextView langLabel = text(ctx, "Bahasa halaman (opsional)", 13,
+                th.textMuted, true);
+        box.addView(langLabel, topMargin(ctx, 12));
+        final String[] chosenLang = {Store.slotLanguage(ctx, slot)};
+        Button langBtn = pillButton(ctx, "", th.sagePale, th.text);
+        langBtn.setTextSize(12);
+        Runnable refreshLang = () -> {
+            String label = langLabels[0];
+            for (int i = 0; i < langIds.length; i++) {
+                if (langIds[i].equals(chosenLang[0])) label = langLabels[i];
+            }
+            langBtn.setText(label + "  \u25BE");
+        };
+        refreshLang.run();
+        langBtn.setOnClickListener(v -> showThemedMenu(ctx,
+                "Bahasa halaman", null,
+                java.util.Arrays.asList(langLabels), null,
+                which -> {
+                    chosenLang[0] = langIds[which];
+                    refreshLang.run();
+                }));
+        box.addView(langBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 42)));
+        CheckBox regionBox = new CheckBox(ctx);
+        regionBox.setText("\uD83C\uDF0F  Preset wilayah mengikuti negara VPS");
+        regionBox.setTextColor(th.text);
+        regionBox.setTextSize(14);
+        regionBox.setChecked(Store.slotRegionAuto(ctx, slot));
+        box.addView(regionBox, topMargin(ctx, 10));
+        String vpsCountry = Store.vpsCountry(ctx);
+        String[] preset = Store.regionPreset(vpsCountry);
+        Button regionBtn = pillButton(ctx,
+                "\uD83C\uDF0F  Mode wilayah "
+                        + SerendibFetcher.countryName(vpsCountry)
+                        + " (" + preset[0] + " + " + preset[1] + ")",
+                th.primary, th.onPrimary);
+        regionBtn.setTextSize(12);
+        regionBtn.setOnClickListener(v -> {
+            regionBox.setChecked(true);
+            chosenTz[0] = preset[0];
+            chosenLang[0] = preset[1];
+            refreshTz.run();
+            refreshLang.run();
+            Toast.makeText(ctx,
+                    "Preset wilayah " + SerendibFetcher.countryName(vpsCountry)
+                            + " aktif untuk slot ini. Ketuk Simpan, lalu "
+                            + "buka ulang slotnya.",
+                    Toast.LENGTH_LONG).show();
+        });
+        box.addView(regionBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 44)));
+        box.addView(text(ctx,
+                "Preset wilayah mengunci timezone + bahasa halaman "
+                        + "mengikuti negara VPS terpilih di tab VPS, agar "
+                        + "sinyal wilayah halaman selaras dengan IP keluar "
+                        + "tunnel. Ini menyelaraskan sinyal, bukan jaminan "
+                        + "fitur wilayah akun terbuka.",
+                11, th.textMuted, false), topMargin(ctx, 6));
+
         CheckBox favBox = new CheckBox(ctx);
         favBox.setText("★  Tandai sebagai favorit");
         favBox.setTextColor(th.text);
@@ -795,6 +862,8 @@ public final class Ui {
                     Store.setSlotName(ctx, slot, nameInput.getText().toString());
                     Store.setSlotNote(ctx, slot, noteInput.getText().toString());
                     Store.setSlotTimezone(ctx, slot, chosenTz[0]);
+                    Store.setSlotLanguage(ctx, slot, chosenLang[0]);
+                    Store.setSlotRegionAuto(ctx, slot, regionBox.isChecked());
                     String proxyText = proxyInput.getText().toString().trim();
                     if (proxyText.equals(maskedProxy)) {
                         // Tidak diubah: pertahankan proxy + kredensial lama.
