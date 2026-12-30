@@ -76,10 +76,9 @@ public class VpsTunnelService extends Service {
                 VpsTunnel.State s = VpsTunnel.connect(this, target);
                 startForegroundWith("Terhubung: " + s.profileName
                         + " • IP " + s.exitIp);
+                startHeartbeat();
             } catch (Exception e) {
-                VpsTunnel.State s = new VpsTunnel.State();
-                s.running = false;
-                VpsTunnel.writeState(this, s);
+                VpsTunnel.writeError(this, "", e.getMessage());
                 Intent err = new Intent(VpsTunnel.ACTION_TUNNEL_STATE);
                 err.setPackage(getPackageName());
                 err.putExtra(EXTRA_ERROR, e.getMessage());
@@ -126,8 +125,51 @@ public class VpsTunnelService extends Service {
         }
     }
 
+    private volatile boolean heartbeatOn = false;
+
+    /**
+     * Selama core hidup: segarkan heartbeat file keadaan tiap 10
+     * detik agar UI/slot tahu tunnel benar-benar aktif (tanpa socket
+     * di thread UI). Bila core mati sendiri, tulis keadaan error,
+     * cabut proxy semua slot, dan berhenti — tidak ada proxy yang
+     * menunjuk port mati.
+     */
+    private void startHeartbeat() {
+        if (heartbeatOn) return;
+        heartbeatOn = true;
+        new Thread(() -> {
+            while (heartbeatOn) {
+                try {
+                    Thread.sleep(10000);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                if (!heartbeatOn) break;
+                if (VpsTunnel.coreRunning()
+                        && VpsTunnel.proxyPortOpen()) {
+                    VpsTunnel.State s = VpsTunnel.readState(this);
+                    if (s.running) {
+                        s.heartbeatAt = System.currentTimeMillis();
+                        VpsTunnel.writeStateQuiet(this, s);
+                    }
+                } else if (VpsTunnel.readState(this).running) {
+                    heartbeatOn = false;
+                    VpsTunnel.writeError(this,
+                            VpsTunnel.readState(this).profileName,
+                            "Tunnel berhenti sendiri (core mati). "
+                                    + "Proxy slot dicabut; hubungkan lagi "
+                                    + "atau acak config lain.");
+                    stopForeground(true);
+                    stopSelf();
+                    break;
+                }
+            }
+        }).start();
+    }
+
     @Override
     public void onDestroy() {
+        heartbeatOn = false;
         // Proses utama akan mati: tandai tunnel mati agar slot tidak
         // mengira proxy masih hidup.
         if (!VpsTunnel.coreRunning()) {

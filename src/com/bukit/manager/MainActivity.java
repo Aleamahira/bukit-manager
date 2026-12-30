@@ -53,7 +53,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.5 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.6 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
@@ -971,6 +971,7 @@ public class MainActivity extends Activity {
 
         // --- kartu status koneksi + IP keluar ---
         boolean tunnel = isVpnActive();
+        boolean connecting = !tunnel && VpsTunnel.isConnecting(this);
         VpsTunnel.State tunnelState = VpsTunnel.readState(this);
         LinearLayout status = new LinearLayout(this);
         status.setOrientation(LinearLayout.VERTICAL);
@@ -978,8 +979,18 @@ public class MainActivity extends Activity {
         status.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
         status.addView(Ui.text(this,
                 tunnel ? "\u25CF  Terhubung: " + tunnelState.profileName
-                        : "\u25CB  Belum terhubung",
+                        : connecting
+                                ? "\u25D0  Menghubungkan: "
+                                        + tunnelState.profileName + "\u2026"
+                                : "\u25CB  Belum terhubung",
                 18, tunnel ? theme.primary : theme.text, true));
+        if (!tunnel && !connecting
+                && tunnelState.lastError != null
+                && !tunnelState.lastError.isEmpty()) {
+            status.addView(Ui.text(this,
+                    "Terakhir gagal: " + tunnelState.lastError,
+                    13, Ui.dangerColor(theme), false), marginTop(6));
+        }
         TextView exitIp = Ui.text(this, tunnel
                         && !tunnelState.exitIp.isEmpty()
                         ? "IP keluar (terverifikasi lewat tunnel): "
@@ -1001,12 +1012,16 @@ public class MainActivity extends Activity {
         checkIp.setOnClickListener(v -> {
             exitIp.setText("IP keluar: memeriksa\u2026");
             new Thread(() -> {
-                String ip = isVpnActive()
+                boolean viaTunnel = isVpnActive();
+                String ip = viaTunnel
                         ? VpsTunnel.fetchExitIpViaProxy()
                         : VpsTunnel.fetchExitIpDirect();
                 runOnUiThread(() -> exitIp.setText(ip == null
                         ? "IP keluar: gagal diperiksa (jaringan?)"
-                        : "IP keluar saat ini: " + ip));
+                        : viaTunnel
+                                ? "IP keluar lewat tunnel VPS: " + ip
+                                : "IP keluar langsung perangkat "
+                                        + "(tanpa tunnel): " + ip));
             }).start();
         });
         statusBtns.addView(checkIp, new LinearLayout.LayoutParams(0,

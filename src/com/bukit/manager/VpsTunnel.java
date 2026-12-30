@@ -58,10 +58,15 @@ public final class VpsTunnel {
 
     public static final class State {
         public boolean running = false;
+        /** idle | connecting | connected | error */
+        public String phase = "idle";
         public String profileId = "";
         public String profileName = "";
         public String exitIp = "";
+        public String lastError = "";
         public long updatedAt = 0;
+        /** Terakhir core terbukti hidup (heartbeat service / tes IP). */
+        public long heartbeatAt = 0;
     }
 
     private static File stateFile(Context ctx) {
@@ -85,28 +90,44 @@ public final class VpsTunnel {
             }
             JSONObject o = new JSONObject(new String(buf, StandardCharsets.UTF_8));
             s.running = o.optBoolean("running", false);
+            s.phase = o.optString("phase", s.running ? "connected" : "idle");
             s.profileId = o.optString("profileId", "");
             s.profileName = o.optString("profileName", "");
             s.exitIp = o.optString("exitIp", "");
+            s.lastError = o.optString("lastError", "");
             s.updatedAt = o.optLong("updatedAt", 0);
+            s.heartbeatAt = o.optLong("heartbeatAt", s.updatedAt);
         } catch (Exception ignored) {
         }
         return s;
     }
 
     static void writeState(Context ctx, State s) {
+        writeState(ctx, s, true);
+    }
+
+    /** Heartbeat: tulis file saja, tanpa broadcast ke slot. */
+    static void writeStateQuiet(Context ctx, State s) {
+        writeState(ctx, s, false);
+    }
+
+    private static void writeState(Context ctx, State s, boolean broadcast) {
         try {
             JSONObject o = new JSONObject();
             o.put("running", s.running);
+            o.put("phase", s.phase);
             o.put("profileId", s.profileId);
             o.put("profileName", s.profileName);
             o.put("exitIp", s.exitIp);
+            o.put("lastError", s.lastError);
             o.put("updatedAt", System.currentTimeMillis());
+            o.put("heartbeatAt", s.heartbeatAt);
             try (FileOutputStream out = new FileOutputStream(stateFile(ctx))) {
                 out.write(o.toString().getBytes(StandardCharsets.UTF_8));
             }
         } catch (Exception ignored) {
         }
+        if (!broadcast) return;
         Intent intent = new Intent(ACTION_PROXY_CHANGED);
         intent.setPackage(ctx.getPackageName());
         ctx.sendBroadcast(intent);
@@ -127,13 +148,37 @@ public final class VpsTunnel {
     }
 
     /**
-     * Tunnel dianggap aktif hanya bila file keadaan bilang jalan DAN
-     * port proxy lokalnya benar-benar terbuka (core bisa mati bila
-     * proses utama dibunuh Android).
+     * Tunnel dianggap aktif bila file keadaan bilang terhubung DAN
+     * heartbeat-nya segar (service menulis ulang tiap 10 detik selama
+     * core hidup). JANGAN memeriksa port dengan socket di sini:
+     * isActive dipanggil dari thread UI, dan socket di thread UI
+     * selalu gagal di Android (NetworkOnMainThreadException) —
+     * itulah sebab status dulu selalu "Belum terhubung" dan layar
+     * tahan Wajib VPS muncul walau tunnel sebenarnya jalan.
      */
     public static boolean isActive(Context ctx) {
         State s = readState(ctx);
-        return s.running && proxyPortOpen();
+        return s.running && "connected".equals(s.phase)
+                && System.currentTimeMillis() - s.heartbeatAt < 45000;
+    }
+
+    public static boolean isConnecting(Context ctx) {
+        State s = readState(ctx);
+        return "connecting".equals(s.phase)
+                && System.currentTimeMillis() - s.updatedAt < 120000;
+    }
+
+    /** Tulis keadaan gagal: status konsisten + alasan tampil di UI. */
+    public static void writeError(Context ctx, String profileName,
+                                  String message) {
+        State s = new State();
+        s.running = false;
+        s.phase = "error";
+        s.profileName = profileName == null ? "" : profileName;
+        s.lastError = message == null ? "Gagal menghubungkan tunnel."
+                : message;
+        writeState(ctx, s);
+        applyWebViewProxy(ctx);
     }
 
     // ---------------- core Xray (proses utama) ----------------
@@ -160,6 +205,22 @@ public final class VpsTunnel {
      * exception dilempar dengan pesan jujur. Panggil dari thread latar.
      */
     public static synchronized State connect(Context ctx, VpsProfile profile)
+            throws Exception {
+        State connecting = new State();
+        connecting.phase = "connecting";
+        connecting.profileId = profile.id;
+        connecting.profileName = profile.name;
+        writeState(ctx, connecting);
+        try {
+            return connectLocked(ctx, profile);
+        } catch (Exception e) {
+            stopCoreLocked();
+            writeError(ctx, profile.name, e.getMessage());
+            throw e;
+        }
+    }
+
+    private static State connectLocked(Context ctx, VpsProfile profile)
             throws Exception {
         stopCoreLocked();
         ensureCoreEnv(ctx);
@@ -198,9 +259,11 @@ public final class VpsTunnel {
         }
         State s = new State();
         s.running = true;
+        s.phase = "connected";
         s.profileId = profile.id;
         s.profileName = profile.name;
         s.exitIp = exit;
+        s.heartbeatAt = System.currentTimeMillis();
         writeState(ctx, s);
         applyWebViewProxy(ctx);
         return s;
@@ -210,6 +273,7 @@ public final class VpsTunnel {
         stopCoreLocked();
         State s = new State();
         s.running = false;
+        s.phase = "idle";
         writeState(ctx, s);
         applyWebViewProxy(ctx);
     }
@@ -256,8 +320,10 @@ public final class VpsTunnel {
                     WebViewFeature.PROXY_OVERRIDE)) {
                 return;
             }
-            State s = readState(ctx);
-            if (s.running) {
+            // Proxy HANYA dipasang bila tunnel terbukti aktif
+            // (terhubung + heartbeat segar). Keadaan lama/mati tidak
+            // boleh menunjuk port mati — itu yang membuat slot putih.
+            if (isActive(ctx)) {
                 ProxyConfig config = new ProxyConfig.Builder()
                         .addProxyRule("http://127.0.0.1:"
                                 + XrayConfig.HTTP_PORT)

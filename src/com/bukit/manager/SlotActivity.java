@@ -111,11 +111,18 @@ public abstract class SlotActivity extends Activity {
                 broadcastRetries = 0;
                 tryDeliverBroadcast();
             } else if (VpsTunnel.ACTION_PROXY_CHANGED.equals(intent.getAction())) {
-                // Tunnel VPS baru terhubung/putus: terapkan proxy di
-                // proses slot ini lalu muat ulang agar lalu lintas
-                // berikutnya lewat jalur yang benar.
+                // Tunnel VPS baru terhubung/putus/gagal: proxy hanya
+                // dipasang bila tunnel terbukti aktif; bila mati proxy
+                // dicabut. Wajib VPS + tunnel mati = layar tahan,
+                // bukan halaman putih.
+                if (Store.wajibVps(SlotActivity.this)
+                        && !Store.isTunnelActive(SlotActivity.this)) {
+                    VpsTunnel.applyWebViewProxy(SlotActivity.this);
+                    recreate();
+                    return;
+                }
                 VpsTunnel.applyWebViewProxy(SlotActivity.this);
-                if (webView != null && pageLoaded) webView.reload();
+                if (webView != null) webView.reload();
             } else if (Store.ACTION_RESET_SLOT.equals(intent.getAction())
                     && intent.getIntExtra("slot", 0) == slotNumber()) {
                 // Profil slot ini di-reset dari dashboard/dialog Edit saat
@@ -627,6 +634,55 @@ public abstract class SlotActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url,
+                                      android.graphics.Bitmap favicon) {
+                pageLoaded = false;
+                // Penjaga halaman putih: bila 25 detik halaman belum
+                // selesai dan tunnel ternyata mati, cabut proxy dan
+                // muat ulang jalur biasa (atau layar tahan bila
+                // Wajib VPS). Bila tunnel hidup, beri tahu user.
+                view.postDelayed(() -> {
+                    if (pageLoaded || webView == null) return;
+                    if (!VpsTunnel.isActive(SlotActivity.this)) {
+                        VpsTunnel.applyWebViewProxy(SlotActivity.this);
+                        if (Store.wajibVps(SlotActivity.this)) {
+                            recreate();
+                        } else {
+                            Toast.makeText(SlotActivity.this,
+                                    "Tunnel tidak aktif, halaman dimuat "
+                                            + "ulang tanpa proxy.",
+                                    Toast.LENGTH_LONG).show();
+                            webView.reload();
+                        }
+                    } else {
+                        Toast.makeText(SlotActivity.this,
+                                "Halaman lambat lewat server VPS ini. "
+                                        + "Coba Reshuffle config lain di "
+                                        + "tab VPS bila tetap kosong.",
+                                Toast.LENGTH_LONG).show();
+                    }
+                }, 25000);
+            }
+
+            @Override
+            public void onReceivedError(WebView view,
+                    android.webkit.WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    progress.setVisibility(ProgressBar.GONE);
+                    Toast.makeText(SlotActivity.this,
+                            "Halaman gagal dimuat"
+                                    + (VpsTunnel.isActive(SlotActivity.this)
+                                            ? " lewat server VPS ini. Coba "
+                                                    + "Reshuffle config lain "
+                                                    + "di tab VPS."
+                                            : ". Periksa koneksi lalu "
+                                                    + "muat ulang."),
+                            Toast.LENGTH_LONG).show();
+                }
             }
 
             @Override
