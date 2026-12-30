@@ -12,6 +12,42 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.2.3
+
+- **Halaman VPN dihapus, diganti VPS (gaya Gemuse)** — tab bawah kini
+  **Akun, Monitor, VPS, Sesi, Pengaturan**. Ninja VPN dan Urban VPN
+  tidak lagi ditampilkan. Halaman **VPS** berisi profil koneksi
+  **VMess/VLESS**: impor tautan `vmess://` (base64 JSON maupun format
+  `uuid@host`) dan `vless://` dengan transport TCP, WebSocket, gRPC,
+  HTTPUpgrade, XHTTP, keamanan TLS/REALITY, dan flow
+  `xtls-rprx-vision`; tautan divalidasi (host, port, UUID) dan
+  VLESS TCP tanpa TLS/REALITY ditolak. Profil tersimpan **terenkripsi
+  AES-GCM dengan kunci Android Keystore**, bisa dipilih sebagai profil
+  aktif, diuji jangkauan servernya (tes TCP host:port + latensi),
+  disalin tautannya, dan dihapus. Kartu status menampilkan tunnel
+  perangkat yang sebenarnya aktif/tidak dan tombol **Periksa IP
+  keluar**.
+- **Panduan alur tutorial di halaman VPS** — tombol **+ Profil baru /
+  + VLESS / + VMess**, panduan singkat ala tutorial Gebang Studio
+  (ambil config gratis di **Serendib Nodes** `vpnlk.online`: filter
+  India, tipe VMess, ping terkecil; beri nama "VMess India"; tempel
+  config), tombol **Buka Serendib Nodes** dan **Tonton Tutorial**
+  (https://youtu.be/3hGDijzRgv0), saklar **Wajib lewat VPS** (slot
+  ditahan dan halaman tidak dimuat bila tunnel belum aktif, agar akun
+  tidak terbuka lewat jalur biasa), tombol **Hubungkan** per profil
+  (salin tautan + buka aplikasi tunnel), dan **Periksa IP keluar**
+  yang menampilkan IP beserta kota/negara bila terdeteksi (mis.
+  Mumbai, India). Peringatan jujur ikut ditampilkan: config gratis
+  berarti lalu lintas melewati server orang lain.
+- **Batas jujur tunnel** — core Xray/tun2socks **belum ditanam** di
+  versi ini: biner resmi AndroidLibXrayLite berukuran ±63 MB untuk
+  semua arsitektur, jauh lebih besar dari APK Bukit Manager (±215 KB),
+  dan binernya tidak bisa ikut source teks di GitHub sehingga build
+  tidak bisa direproduksi dari repo. Koneksi dijalankan aplikasi
+  tunnel (v2rayNG/NekoBox/sing-box): salin tautan profil, impor dari
+  clipboard di aplikasi itu, tekan Connect, lalu periksa IP keluar di
+  halaman VPS. Status tidak pernah dikarang "terhubung".
+
 ## Baru di 1.2.2
 
 - **Chip token persen di dalam slot/percakapan** — top bar slot (semua
@@ -204,14 +240,14 @@ pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.2.2.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.2.3.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.2.2: lihat catatan rilis v1.2.2 di GitHub.
+SHA-256 APK rilis 1.2.3: lihat catatan rilis v1.2.3 di GitHub.
 
 ## Cara Pakai
 
@@ -313,7 +349,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.2.2.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.2.3.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -332,5 +368,5 @@ make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
 ```
 
-Package: `com.bukit.manager` • versionName 1.2.2 • versionCode 8 •
+Package: `com.bukit.manager` • versionName 1.2.3 • versionCode 9 •
 minSdk 28 • targetSdk 34.

@@ -202,6 +202,38 @@ public final class Store {
         saveSettings(ctx, p);
     }
 
+    // ---------- wajib lewat VPS (1.2.3) ----------
+
+    /** Saklar "Wajib lewat VPS": slot tidak dibuka tanpa tunnel aktif. */
+    public static boolean wajibVps(Context ctx) {
+        return "1".equals(loadSettings(ctx).getProperty("wajib_vps"));
+    }
+
+    public static void setWajibVps(Context ctx, boolean on) {
+        Properties p = loadSettings(ctx);
+        if (on) p.setProperty("wajib_vps", "1");
+        else p.remove("wajib_vps");
+        saveSettings(ctx, p);
+    }
+
+    /** True bila perangkat sedang memakai tunnel/VPN (transport VPN). */
+    public static boolean isTunnelActive(Context ctx) {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     // ---------- sisa token manual (1.2.0) ----------
     // Platform tidak menampilkan sisa token yang bisa dibaca andal dari web,
     // jadi nilai ini diisi user sendiri. Aplikasi TIDAK mengarang angka.

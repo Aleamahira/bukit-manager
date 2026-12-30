@@ -148,6 +148,48 @@ public abstract class SlotActivity extends Activity {
         goDashboard();
     }
 
+    /** Layar tahan saat "Wajib lewat VPS" menyala tapi tunnel mati. */
+    private void showVpsBlocked(Store.Theme theme) {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER);
+        page.setBackgroundColor(theme.background);
+        page.setPadding(Ui.dp(this, 28), Ui.dp(this, 28),
+                Ui.dp(this, 28), Ui.dp(this, 28));
+        TextView title = Ui.text(this, "\uD83D\uDDA5  Wajib lewat VPS",
+                20, theme.text, true);
+        title.setGravity(Gravity.CENTER);
+        page.addView(title);
+        TextView msg = Ui.text(this,
+                "Saklar \u201CWajib lewat VPS\u201D menyala, tetapi tunnel "
+                        + "belum aktif, jadi slot ini tidak dibuka lewat jalur "
+                        + "biasa. Hubungkan profil VPS dulu di aplikasi tunnel "
+                        + "(mis. v2rayNG), lalu kembali dan periksa lagi.",
+                14, theme.textMuted, false);
+        msg.setGravity(Gravity.CENTER);
+        msg.setLineSpacing(0, 1.35f);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        msgLp.topMargin = Ui.dp(this, 12);
+        page.addView(msg, msgLp);
+        Button retry = Ui.pillButton(this, "Periksa lagi", theme.primary,
+                theme.onPrimary);
+        retry.setOnClickListener(v -> recreate());
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
+        retryLp.topMargin = Ui.dp(this, 20);
+        page.addView(retry, retryLp);
+        Button back = Ui.pillButton(this, "Kembali ke Dashboard",
+                theme.sagePale, theme.dark ? theme.text : theme.primary);
+        back.setOnClickListener(v -> finish());
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
+        backLp.topMargin = Ui.dp(this, 10);
+        page.addView(back, backLp);
+        setContentView(page);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -162,6 +204,13 @@ public abstract class SlotActivity extends Activity {
         // Penanda reset dari dashboard: sesi dibersihkan sebelum halaman
         // dimuat (di bawah, setelah WebView dibuat) dan slot tetap tampil
         // "Belum dibuka" sampai dibuka lagi sebagai slot kosong.
+        // Wajib lewat VPS (1.2.3): Muse/akun tidak dibuka lewat jalur
+        // biasa. Bila saklar menyala dan tunnel belum aktif, slot
+        // ditahan di layar peringatan dan halaman tidak dimuat.
+        if (Store.wajibVps(this) && !Store.isTunnelActive(this)) {
+            showVpsBlocked(theme);
+            return;
+        }
         boolean resetPending = Store.isResetPending(this, slot);
         if (resetPending) {
             Store.clearResetPending(this, slot);

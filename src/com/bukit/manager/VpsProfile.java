@@ -1,0 +1,358 @@
+package com.bukit.manager;
+
+import android.content.Context;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/**
+ * Profil VPS (1.2.3, menggantikan halaman VPN lama, gaya Gemuse):
+ * impor tautan vmess:// dan vless://, parse + validasi, simpan
+ * terenkripsi AES-GCM dengan kunci Android Keystore.
+ *
+ * Jujur soal batas: core Xray/tun2socks TIDAK dibundel di versi ini
+ * (AAR resmi AndroidLibXrayLite ±63 MB untuk semua ABI, jauh lebih
+ * besar dari APK ini yang ±215 KB, dan binernya tidak bisa ikut
+ * snapshot teks GitHub sehingga build tidak bisa direproduksi dari
+ * source). Profil di sini untuk disimpan aman, diuji jangkauannya,
+ * disalin, dan dibuka di aplikasi tunnel (v2rayNG/NekoBox/sing-box).
+ */
+public final class VpsProfile {
+
+    public String id = UUID.randomUUID().toString();
+    public String name = "";
+    public String protocol = "";      // vmess | vless
+    public String host = "";
+    public int port = 0;
+    public String uuid = "";
+    public String transport = "tcp";  // tcp | ws | grpc | httpupgrade | xhttp
+    public String security = "none";  // none | tls | reality
+    public String path = "";
+    public String hostHeader = "";
+    public String sni = "";
+    public String flow = "";
+    public String link = "";          // tautan asli (rahasia, terenkripsi saat disimpan)
+
+    public String summary() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(protocol.toUpperCase()).append(" • ").append(host)
+                .append(":").append(port)
+                .append(" • ").append(transport.toUpperCase());
+        if (!"none".equals(security)) sb.append(" + ").append(security.toUpperCase());
+        if (!flow.isEmpty()) sb.append(" • ").append(flow);
+        return sb.toString();
+    }
+
+    // ---------------- parse + validasi ----------------
+
+    public static VpsProfile parse(String raw) throws Exception {
+        if (raw == null) throw new Exception("Tautan kosong.");
+        String link = raw.trim();
+        // Ambil baris pertama yang tampak seperti tautan vmess/vless.
+        for (String line : link.split("\\s+")) {
+            String l = line.trim();
+            if (l.startsWith("vmess://") || l.startsWith("vless://")) {
+                link = l;
+                break;
+            }
+        }
+        if (link.startsWith("vless://")) return parseVless(link);
+        if (link.startsWith("vmess://")) return parseVmess(link);
+        throw new Exception("Tautan harus diawali vmess:// atau vless://.");
+    }
+
+    private static VpsProfile parseVless(String link) throws Exception {
+        URI uri;
+        try {
+            uri = new URI(link);
+        } catch (Exception e) {
+            throw new Exception("Format tautan VLESS tidak valid.");
+        }
+        VpsProfile p = new VpsProfile();
+        p.protocol = "vless";
+        p.link = link;
+        p.uuid = uri.getUserInfo() == null ? "" : uri.getUserInfo().trim();
+        p.host = uri.getHost() == null ? "" : uri.getHost().trim();
+        p.port = uri.getPort();
+        Map<String, String> q = query(uri.getRawQuery());
+        p.transport = normTransport(first(q, "type", "net"));
+        p.security = normSecurity(q.get("security"));
+        p.path = decode(first(q, "path", "servicename"));
+        p.hostHeader = decode(q.get("host"));
+        p.sni = decode(first(q, "sni", "peer"));
+        p.flow = decode(q.get("flow"));
+        p.name = decode(uri.getFragment());
+        validate(p);
+        if (p.name.isEmpty()) p.name = "VLESS " + p.host;
+        return p;
+    }
+
+    private static VpsProfile parseVmess(String link) throws Exception {
+        String body = link.substring("vmess://".length()).trim();
+        VpsProfile p = new VpsProfile();
+        p.protocol = "vmess";
+        p.link = link;
+        // Format baru: vmess://uuid@host:port?query#nama (seperti VLESS).
+        if (body.contains("@")) {
+            URI uri;
+            try {
+                uri = new URI(link);
+            } catch (Exception e) {
+                throw new Exception("Format tautan VMess tidak valid.");
+            }
+            p.uuid = uri.getUserInfo() == null ? "" : uri.getUserInfo().trim();
+            p.host = uri.getHost() == null ? "" : uri.getHost().trim();
+            p.port = uri.getPort();
+            Map<String, String> q = query(uri.getRawQuery());
+            p.transport = normTransport(first(q, "type", "net"));
+            p.security = normSecurity(q.get("security"));
+            p.path = decode(first(q, "path", "servicename"));
+            p.hostHeader = decode(q.get("host"));
+            p.sni = decode(first(q, "sni", "peer"));
+            p.name = decode(uri.getFragment());
+        } else {
+            // Format klasik: vmess:// + base64 JSON.
+            String json;
+            try {
+                String b64 = body.replace('-', '+').replace('_', '/');
+                while (b64.length() % 4 != 0) b64 += "=";
+                json = new String(Base64.decode(b64, Base64.DEFAULT),
+                        StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                throw new Exception("Tautan VMess bukan base64 JSON yang valid.");
+            }
+            JSONObject o;
+            try {
+                o = new JSONObject(json);
+            } catch (Exception e) {
+                throw new Exception("Isi tautan VMess bukan JSON yang valid.");
+            }
+            p.name = o.optString("ps", "").trim();
+            p.host = o.optString("add", "").trim();
+            p.port = o.optInt("port", 0);
+            if (p.port == 0) {
+                try {
+                    p.port = Integer.parseInt(o.optString("port", "0").trim());
+                } catch (Exception ignored) {
+                }
+            }
+            p.uuid = o.optString("id", "").trim();
+            p.transport = normTransport(o.optString("net", "tcp"));
+            String tls = o.optString("tls", "").trim().toLowerCase();
+            p.security = normSecurity(tls.isEmpty() ? o.optString("security", "") : tls);
+            p.path = o.optString("path", "").trim();
+            p.hostHeader = o.optString("host", "").trim();
+            p.sni = o.optString("sni", "").trim();
+            if (p.sni.isEmpty() && "tls".equals(p.security)) p.sni = p.hostHeader;
+        }
+        validate(p);
+        if (p.name.isEmpty()) p.name = "VMess " + p.host;
+        return p;
+    }
+
+    private static void validate(VpsProfile p) throws Exception {
+        if (p.host.isEmpty()) throw new Exception("Host server kosong di tautan.");
+        if (p.port < 1 || p.port > 65535) {
+            throw new Exception("Port server tidak valid: " + p.port + ".");
+        }
+        if (p.uuid.isEmpty()) throw new Exception("UUID kosong di tautan.");
+        try {
+            UUID.fromString(p.uuid);
+        } catch (Exception e) {
+            throw new Exception("UUID di tautan tidak berbentuk UUID yang valid.");
+        }
+        if ("vless".equals(p.protocol) && "none".equals(p.security)
+                && "tcp".equals(p.transport)) {
+            throw new Exception("VLESS TCP tanpa TLS/REALITY tidak aman dan "
+                    + "ditolak. Minta tautan VLESS dengan security=tls atau reality.");
+        }
+    }
+
+    private static String normTransport(String t) {
+        if (t == null) return "tcp";
+        t = t.trim().toLowerCase();
+        if (t.isEmpty() || t.equals("tcp") || t.equals("raw")) return "tcp";
+        if (t.equals("ws") || t.equals("websocket")) return "ws";
+        if (t.equals("grpc")) return "grpc";
+        if (t.equals("httpupgrade")) return "httpupgrade";
+        if (t.equals("xhttp") || t.equals("splithttp")) return "xhttp";
+        return t;
+    }
+
+    private static String normSecurity(String s) {
+        if (s == null) return "none";
+        s = s.trim().toLowerCase();
+        if (s.equals("tls")) return "tls";
+        if (s.equals("reality")) return "reality";
+        return "none";
+    }
+
+    private static Map<String, String> query(String raw) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (raw == null || raw.isEmpty()) return out;
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) out.put(pair.substring(0, eq).toLowerCase(),
+                    pair.substring(eq + 1));
+            else if (!pair.isEmpty()) out.put(pair.toLowerCase(), "");
+        }
+        return out;
+    }
+
+    private static String first(Map<String, String> q, String a, String b) {
+        String v = q.get(a);
+        return v != null && !v.isEmpty() ? v : q.get(b);
+    }
+
+    private static String decode(String s) {
+        if (s == null) return "";
+        try {
+            return URLDecoder.decode(s, "UTF-8").trim();
+        } catch (Exception e) {
+            return s.trim();
+        }
+    }
+
+    // ---------------- penyimpanan terenkripsi ----------------
+
+    private static final String KEY_ALIAS = "bukit_vps_profiles";
+    private static final String FILE_NAME = "vps_profiles.enc";
+
+    public static final class StoreData {
+        public final List<VpsProfile> profiles = new ArrayList<>();
+        public String activeId = "";
+    }
+
+    private static File file(Context ctx) {
+        File dir = new File(ctx.getFilesDir(), "state");
+        if (!dir.exists()) dir.mkdirs();
+        return new File(dir, FILE_NAME);
+    }
+
+    private static SecretKey key() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(KEY_ALIAS)) {
+            return ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null))
+                    .getSecretKey();
+        }
+        KeyGenerator gen = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return gen.generateKey();
+    }
+
+    public static StoreData load(Context ctx) {
+        StoreData data = new StoreData();
+        File f = file(ctx);
+        if (!f.exists()) return data;
+        try {
+            byte[] all = readAll(f);
+            if (all.length < 13) return data;
+            byte[] iv = new byte[12];
+            System.arraycopy(all, 0, iv, 0, 12);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, iv));
+            byte[] plain = cipher.doFinal(all, 12, all.length - 12);
+            JSONObject root = new JSONObject(
+                    new String(plain, StandardCharsets.UTF_8));
+            data.activeId = root.optString("active", "");
+            JSONArray arr = root.optJSONArray("profiles");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    VpsProfile p = new VpsProfile();
+                    p.id = o.optString("id", p.id);
+                    p.name = o.optString("name", "");
+                    p.protocol = o.optString("protocol", "");
+                    p.host = o.optString("host", "");
+                    p.port = o.optInt("port", 0);
+                    p.uuid = o.optString("uuid", "");
+                    p.transport = o.optString("transport", "tcp");
+                    p.security = o.optString("security", "none");
+                    p.path = o.optString("path", "");
+                    p.hostHeader = o.optString("hostHeader", "");
+                    p.sni = o.optString("sni", "");
+                    p.flow = o.optString("flow", "");
+                    p.link = o.optString("link", "");
+                    data.profiles.add(p);
+                }
+            }
+        } catch (Exception ignored) {
+            // File rusak/kunci hilang: mulai kosong, jangan crash.
+            return new StoreData();
+        }
+        return data;
+    }
+
+    public static void save(Context ctx, StoreData data) throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("active", data.activeId);
+        JSONArray arr = new JSONArray();
+        for (VpsProfile p : data.profiles) {
+            JSONObject o = new JSONObject();
+            o.put("id", p.id);
+            o.put("name", p.name);
+            o.put("protocol", p.protocol);
+            o.put("host", p.host);
+            o.put("port", p.port);
+            o.put("uuid", p.uuid);
+            o.put("transport", p.transport);
+            o.put("security", p.security);
+            o.put("path", p.path);
+            o.put("hostHeader", p.hostHeader);
+            o.put("sni", p.sni);
+            o.put("flow", p.flow);
+            o.put("link", p.link);
+            arr.put(o);
+        }
+        root.put("profiles", arr);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key());
+        byte[] iv = cipher.getIV();
+        byte[] enc = cipher.doFinal(
+                root.toString().getBytes(StandardCharsets.UTF_8));
+        try (FileOutputStream out = new FileOutputStream(file(ctx))) {
+            out.write(iv);
+            out.write(enc);
+        }
+    }
+
+    private static byte[] readAll(File f) throws Exception {
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[(int) f.length()];
+            int off = 0;
+            int n;
+            while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) {
+                off += n;
+            }
+            return buf;
+        }
+    }
+}

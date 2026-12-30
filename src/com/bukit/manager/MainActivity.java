@@ -49,12 +49,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.2 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.3 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
- * menu ⋮ bertema dengan hapus/reset profil), Monitor, VPN (Ninja VPN
- * pilihan utama + Urban pilihan kedua + status VPN perangkat), Sesi,
+ * menu ⋮ bertema dengan hapus/reset profil), Monitor, VPS (profil
+ * VMess/VLESS terenkripsi gaya Gemuse, menggantikan halaman VPN lama), Sesi,
  * Pengaturan.
  */
 public class MainActivity extends Activity {
@@ -62,24 +62,18 @@ public class MainActivity extends Activity {
     private Store.Theme theme;
     private FrameLayout content;
     private LinearLayout navBar;
-    private int tab = 0; // 0 Akun, 1 Monitor, 2 VPN, 3 Sesi, 4 Pengaturan
+    private int tab = 0; // 0 Akun, 1 Monitor, 2 VPS, 3 Sesi, 4 Pengaturan
     private String query = "";
     private String filter = "all"; // all | fav | recent | unopened | group:<nama>
     private int platform = Store.PLATFORM_MUSE;
     private int pendingPhotoSlot = 0;
 
-    private static final String[] TAB_LABELS = {"Akun", "Monitor", "VPN", "Sesi", "Pengaturan"};
+    private static final String[] TAB_LABELS = {"Akun", "Monitor", "VPS", "Sesi", "Pengaturan"};
     private static final String[] TAB_ICONS = {"\uD83D\uDC64", "\uD83D\uDCC8",
-            "\uD83D\uDEE1", "\uD83D\uDDC2", "\u2699"};
+            "\uD83D\uDDA5", "\uD83D\uDDC2", "\u2699"};
     private static final int REQ_EXPORT = 2001;
     private static final int REQ_IMPORT = 2002;
     private static final int REQ_PHOTO = 2003;
-    private static final String NINJA_VPN_PACKAGE = "app.ninjavpn.android";
-    private static final String URBAN_VPN_PACKAGE = "com.urbanvpn.android";
-    private static final String URBAN_VPN_PREMIUM_PACKAGE = "com.urbanvpn.premium.android";
-    /** Halaman resmi Urban VPN Proxy Extension di Chrome Web Store. */
-    private static final String URBAN_EXTENSION_URL =
-            "https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -203,7 +197,7 @@ public class MainActivity extends Activity {
         View page;
         switch (tab) {
             case 1: page = buildMonitorPage(); break;
-            case 2: page = buildVpnPage(); break;
+            case 2: page = buildVpsPage(); break;
             case 3: page = buildSessionsPage(); break;
             case 4: page = buildSettingsPage(); break;
             default: page = buildAccountsPage(); break;
@@ -916,23 +910,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------- Halaman VPN ----------------
+    // ---------------- Halaman VPS (1.2.3, gaya Gemuse) ----------------
+    // Menggantikan halaman VPN lama (Ninja/Urban dihapus). Profil
+    // VMess/VLESS diimpor, divalidasi, disimpan terenkripsi Keystore,
+    // diuji jangkauannya, dan dibuka di aplikasi tunnel. Core Xray
+    // tidak dibundel (biner resmi ±63 MB, APK ini ±215 KB) sehingga
+    // status "terhubung" tidak pernah dikarang di sini.
+
+    private static final String[] TUNNEL_PACKAGES = {
+            "com.v2ray.ang",        // v2rayNG
+            "moe.nb4a",             // NekoBox
+            "io.nekohasekai.sfa",   // sing-box
+    };
+    private static final String[] TUNNEL_NAMES = {"v2rayNG", "NekoBox", "sing-box"};
 
     private boolean isVpnActive() {
-        try {
-            ConnectivityManager cm = (ConnectivityManager)
-                    getSystemService(CONNECTIVITY_SERVICE);
-            if (cm == null) return false;
-            Network[] networks = cm.getAllNetworks();
-            for (Network n : networks) {
-                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    return true;
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
+        return Store.isTunnelActive(this);
     }
 
     private boolean isPackageInstalled(String pkg) {
@@ -944,153 +937,489 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View buildVpnPage() {
+    private View buildVpsPage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 20));
         scroll.addView(page);
 
-        page.addView(sectionTitle("VPN"));
-        boolean vpn = isVpnActive();
-        boolean ninjaInstalled = isPackageInstalled(NINJA_VPN_PACKAGE);
-        boolean urbanInstalled = isPackageInstalled(URBAN_VPN_PACKAGE);
-        boolean urbanPremiumInstalled = isPackageInstalled(URBAN_VPN_PREMIUM_PACKAGE);
+        page.addView(sectionTitle("VPS"));
+        page.addView(bodyText(
+                "Profil koneksi VPS untuk akun-akunmu: impor tautan VMess "
+                        + "atau VLESS dari penyedia VPS, simpan terenkripsi di "
+                        + "perangkat ini, uji jangkauan servernya, lalu hubungkan "
+                        + "lewat aplikasi tunnel. Semua slot memakai IP keluar "
+                        + "yang sama selama tunnel aktif."));
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20, this));
-        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
-        card.addView(Ui.text(this, vpn ? "\u25CF  VPN aktif" : "\u25CB  VPN tidak aktif",
-                18, vpn ? theme.primary : theme.text, true));
-        card.addView(Ui.text(this, vpn
-                ? "Perangkat ini sedang memakai VPN. Semua slot Bukit Manager "
-                        + "ikut memakai IP VPN tersebut."
-                : "Belum ada VPN yang aktif di perangkat ini. Aktifkan VPN "
-                        + "dulu sebelum membuka slot bila ingin IP berbeda.",
-                13, theme.textMuted, false), marginTop(6));
-        Button refresh = Ui.pillButton(this, "Periksa lagi", theme.sagePale,
+        // --- kartu status koneksi + IP keluar ---
+        boolean tunnel = isVpnActive();
+        LinearLayout status = new LinearLayout(this);
+        status.setOrientation(LinearLayout.VERTICAL);
+        status.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20, this));
+        status.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
+        status.addView(Ui.text(this,
+                tunnel ? "\u25CF  Tunnel aktif di perangkat"
+                        : "\u25CB  Tunnel belum aktif",
+                18, tunnel ? theme.primary : theme.text, true));
+        TextView exitIp = Ui.text(this, "IP keluar: belum diperiksa", 13,
+                theme.textMuted, false);
+        status.addView(exitIp, marginTop(6));
+        status.addView(Ui.text(this, tunnel
+                ? "Perangkat sedang memakai tunnel/VPN. IP keluar di bawah "
+                        + "adalah IP yang dilihat situs tujuan."
+                : "Belum ada tunnel aktif. Hubungkan profil VPS di aplikasi "
+                        + "tunnel dulu, lalu periksa lagi di sini.",
+                12, theme.textMuted, false), marginTop(4));
+        LinearLayout statusBtns = new LinearLayout(this);
+        statusBtns.setOrientation(LinearLayout.HORIZONTAL);
+        Button checkIp = Ui.pillButton(this, "Periksa IP keluar", theme.primary,
+                theme.onPrimary);
+        checkIp.setOnClickListener(v -> {
+            exitIp.setText("IP keluar: memeriksa\u2026");
+            new Thread(() -> {
+                String ip = fetchExitIp();
+                runOnUiThread(() -> exitIp.setText(ip == null
+                        ? "IP keluar: gagal diperiksa (jaringan?)"
+                        : "IP keluar saat ini: " + ip));
+            }).start();
+        });
+        statusBtns.addView(checkIp, new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 44), 1f));
+        Button refresh = Ui.pillButton(this, "Muat ulang", theme.sagePale,
                 theme.dark ? theme.text : theme.primary);
         refresh.setOnClickListener(v -> showTab(2));
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = Ui.dp(this, 12);
-        card.addView(refresh, rp);
-        page.addView(card);
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 44), 1f);
+        refreshLp.leftMargin = Ui.dp(this, 10);
+        statusBtns.addView(refresh, refreshLp);
+        status.addView(statusBtns, marginTop(12));
+        page.addView(status, marginTop(12));
 
-        // Pilihan utama: Ninja VPN. Aplikasi terpisah yang dipasang sekali;
-        // sesudah itu cukup dibuka dari sini dan menekan Connect.
-        page.addView(sectionTitle("Ninja VPN (pilihan utama)"));
+        // --- panduan alur tutorial (Gebang Studio / Gemuse) ---
+        page.addView(sectionTitle("Panduan Cepat (seperti Tutorial)"));
         page.addView(bodyText(
-                "Ninja VPN gratis dan tanpa daftar akun: pasang sekali saja, "
-                        + "sesudah itu cukup ketuk tombol di bawah, tekan "
-                        + "Connect di Ninja VPN, lalu kembali ke Bukit Manager. "
-                        + "Status di atas akan terbaca \u201CVPN aktif\u201D dan "
-                        + "semua slot ikut memakai IP VPN tersebut.\n\n"
-                        + "Jujur soal batasnya: Ninja VPN adalah aplikasi "
-                        + "terpisah, jadi tidak bisa diaktifkan dari dalam Bukit "
-                        + "Manager tanpa memasangnya sekali, dan Bukit Manager "
-                        + "tidak menyediakan server VPN sendiri."));
-        Button ninjaBtn = Ui.pillButton(this,
-                ninjaInstalled ? "Aktifkan Ninja VPN"
-                        : "Pasang Ninja VPN (sekali saja)",
+                "1. Ketuk \u201C+ VMess\u201D di bawah (satu jalur koneksi "
+                        + "dipakai semua akun).\n"
+                        + "2. Ambil config gratis di Serendib Nodes: filter negara "
+                        + "India, tipe VMess, pilih ping terkecil (contoh di video: "
+                        + "ws port 80, ping 72\u201382 ms), salin config-nya.\n"
+                        + "3. Beri nama \u201CVMess India\u201D, tempel config, "
+                        + "ketuk Impor & Simpan Profil.\n"
+                        + "4. Nyalakan saklar \u201CWajib lewat VPS\u201D di bawah "
+                        + "agar Muse tidak terbuka lewat jalur biasa.\n"
+                        + "5. Ketuk \u201CHubungkan\u201D pada profil: tautan "
+                        + "tersalin dan aplikasi tunnel terbuka; impor dari "
+                        + "clipboard di sana lalu tekan Connect.\n"
+                        + "6. Kembali ke sini, ketuk \u201CPeriksa IP keluar\u201D "
+                        + "\u2014 pastikan terbaca kota/negara server (di video: "
+                        + "Mumbai, India).\n"
+                        + "7. Buka slot Muse dan uji buat video yang sebelumnya "
+                        + "gagal karena region lock.\n\n"
+                        + "Peringatan jujur: config gratis berarti server orang "
+                        + "lain; lalu lintasmu melewati server itu. Pakai untuk "
+                        + "kebutuhan region, jangan untuk perbankan/sandi penting, "
+                        + "dan ganti config bila servernya mati."));
+        LinearLayout guideBtns = new LinearLayout(this);
+        guideBtns.setOrientation(LinearLayout.HORIZONTAL);
+        Button serendib = Ui.pillButton(this, "Buka Serendib Nodes",
                 theme.primary, theme.onPrimary);
-        ninjaBtn.setTextSize(16);
-        ninjaBtn.setOnClickListener(v -> openVpnApp(NINJA_VPN_PACKAGE, ninjaInstalled));
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 54));
-        np.topMargin = Ui.dp(this, 14);
-        page.addView(ninjaBtn, np);
+        serendib.setOnClickListener(v -> openUrl(
+                "https://vpnlk.online/type/vmess", "Serendib Nodes"));
+        guideBtns.addView(serendib, new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 46), 1f));
+        Button tutorial = Ui.pillButton(this, "Tonton Tutorial",
+                theme.sagePale, theme.dark ? theme.text : theme.primary);
+        tutorial.setOnClickListener(v -> openUrl(
+                "https://youtu.be/3hGDijzRgv0", "YouTube"));
+        LinearLayout.LayoutParams tutLp = new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 46), 1f);
+        tutLp.leftMargin = Ui.dp(this, 10);
+        guideBtns.addView(tutorial, tutLp);
+        page.addView(guideBtns, marginTop(12));
 
-        page.addView(sectionTitle("Pilihan lain: Urban VPN Extension"));
-        page.addView(bodyText(
-                "Extension Urban VPN Proxy hanya untuk browser komputer "
-                        + "(Chrome/Edge/Firefox); Android WebView dan Chrome "
-                        + "Android tidak bisa menjalankan ekstensi Chrome, jadi "
-                        + "extension tidak bisa aktif di dalam Bukit Manager. "
-                        + "Tombol di bawah membuka halaman resminya di Chrome Web "
-                        + "Store untuk browser yang mendukung ekstensi."));
-        Button extBtn = Ui.pillButton(this, "Buka Urban VPN Proxy Extension",
-                theme.primary, theme.onPrimary);
-        extBtn.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse(URBAN_EXTENSION_URL)));
-            } catch (Exception e) {
-                Toast.makeText(this, "Tidak bisa membuka Chrome Web Store",
+        // --- saklar wajib lewat VPS ---
+        LinearLayout wajibCard = new LinearLayout(this);
+        wajibCard.setOrientation(LinearLayout.HORIZONTAL);
+        wajibCard.setGravity(Gravity.CENTER_VERTICAL);
+        wajibCard.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke,
+                1, 20, this));
+        wajibCard.setPadding(Ui.dp(this, 16), Ui.dp(this, 12),
+                Ui.dp(this, 16), Ui.dp(this, 12));
+        LinearLayout wajibTexts = new LinearLayout(this);
+        wajibTexts.setOrientation(LinearLayout.VERTICAL);
+        wajibTexts.addView(Ui.text(this, "Wajib lewat VPS", 16, theme.text, true));
+        wajibTexts.addView(Ui.text(this,
+                "Slot tidak dibuka bila tunnel belum aktif, agar akun tidak "
+                        + "terbuka lewat jalur biasa.",
+                12, theme.textMuted, false), marginTop(3));
+        wajibCard.addView(wajibTexts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch wajibSwitch = new android.widget.Switch(this);
+        wajibSwitch.setChecked(Store.wajibVps(this));
+        wajibSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            Store.setWajibVps(this, checked);
+            Toast.makeText(this, checked
+                    ? "Wajib lewat VPS menyala: slot ditahan bila tunnel mati."
+                    : "Wajib lewat VPS mati: slot bisa dibuka tanpa tunnel.",
+                    Toast.LENGTH_LONG).show();
+        });
+        wajibCard.addView(wajibSwitch);
+        page.addView(wajibCard, marginTop(14));
+
+        // --- impor tautan ---
+        page.addView(sectionTitle("Tambah Profil"));
+        EditText nameBox = Ui.input(this, theme,
+                "Nama profil (mis. VMess India) \u2014 opsional");
+        nameBox.setSingleLine(true);
+        EditText importBox = Ui.input(this, theme,
+                "Tempel tautan vmess:// atau vless:// di sini");
+        LinearLayout addRow = new LinearLayout(this);
+        addRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] addKinds = {{"+ Profil baru", ""},
+                {"+ VLESS", "VLESS India"}, {"+ VMess", "VMess India"}};
+        for (int i = 0; i < addKinds.length; i++) {
+            final String suggested = addKinds[i][1];
+            Button addBtn = Ui.pillButton(this, addKinds[i][0],
+                    i == 2 ? theme.primary : theme.sagePale,
+                    i == 2 ? theme.onPrimary
+                            : (theme.dark ? theme.text : theme.primary));
+            addBtn.setOnClickListener(v -> {
+                if (!suggested.isEmpty()) nameBox.setText(suggested);
+                importBox.requestFocus();
+                Toast.makeText(this, suggested.isEmpty()
+                        ? "Tempel tautan vmess:// atau vless:// lalu impor."
+                        : "Nama diisi \u201C" + suggested + "\u201D. Tempel "
+                                + "config-nya lalu ketuk Impor & Simpan Profil.",
                         Toast.LENGTH_LONG).show();
+            });
+            LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0,
+                    Ui.dp(this, 44), 1f);
+            if (i > 0) addLp.leftMargin = Ui.dp(this, 8);
+            addRow.addView(addBtn, addLp);
+        }
+        page.addView(addRow, marginTop(8));
+        page.addView(nameBox, marginTop(10));
+        importBox.setMinLines(2);
+        importBox.setGravity(Gravity.TOP);
+        page.addView(importBox, marginTop(8));
+        Button importBtn = Ui.pillButton(this, "Impor & Simpan Profil",
+                theme.primary, theme.onPrimary);
+        importBtn.setTextSize(15);
+        importBtn.setOnClickListener(v -> {
+            String raw = importBox.getText().toString();
+            try {
+                VpsProfile profile = VpsProfile.parse(raw);
+                String customName = nameBox.getText().toString().trim();
+                if (!customName.isEmpty()) profile.name = customName;
+                VpsProfile.StoreData data = VpsProfile.load(this);
+                for (VpsProfile existing : data.profiles) {
+                    if (existing.link.equals(profile.link)) {
+                        Toast.makeText(this, "Profil ini sudah tersimpan: "
+                                + existing.name, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                }
+                data.profiles.add(profile);
+                if (data.activeId.isEmpty()) data.activeId = profile.id;
+                VpsProfile.save(this, data);
+                Toast.makeText(this, "Profil tersimpan terenkripsi: "
+                        + profile.name, Toast.LENGTH_LONG).show();
+                showTab(2);
+            } catch (Exception e) {
+                Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
-        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
-        ep.topMargin = Ui.dp(this, 14);
-        page.addView(extBtn, ep);
-        TextView warn = Ui.text(this,
-                "\u26A0  Peringatan keamanan: extension Urban VPN pernah "
-                        + "dilaporkan peneliti keamanan mengumpulkan percakapan AI "
-                        + "(ChatGPT, Claude, Gemini, dan layanan AI lain) dari "
-                        + "browser tempat extension terpasang. Untuk akun Muse/AI "
-                        + "di aplikasi ini, lebih aman memakai aplikasi VPN resmi "
-                        + "atau VPN lain yang tepercaya. Keputusan tetap di tanganmu; "
-                        + "baca kebijakan privasinya sebelum memasang.",
-                13, Ui.dangerColor(theme), false);
-        warn.setLineSpacing(0, 1.3f);
-        page.addView(warn, marginTop(14));
+        page.addView(importBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50)));
+        page.addView(bodyText(
+                "Didukung: VMess (base64 JSON dan format uuid@host) dan VLESS "
+                        + "dengan transport TCP, WebSocket, gRPC, HTTPUpgrade, "
+                        + "XHTTP, keamanan TLS/REALITY, dan flow xtls-rprx-vision. "
+                        + "Tautan disimpan terenkripsi AES-GCM dengan kunci Android "
+                        + "Keystore; tidak ikut backup pengaturan."));
 
-        page.addView(sectionTitle("Aplikasi Urban VPN"));
+        // --- daftar profil ---
+        VpsProfile.StoreData data = VpsProfile.load(this);
+        page.addView(sectionTitle("Profil Tersimpan (" + data.profiles.size() + ")"));
+        if (data.profiles.isEmpty()) {
+            page.addView(bodyText(
+                    "Belum ada profil. Impor tautan VMess/VLESS dari penyedia "
+                            + "VPS-mu di atas untuk mulai."));
+        }
+        for (VpsProfile profile : data.profiles) {
+            page.addView(buildVpsProfileCard(profile, data), marginTop(10));
+        }
+
+        // --- batas jujur + aplikasi tunnel ---
+        page.addView(sectionTitle("Menghubungkan Tunnel"));
+        int tunnelIdx = -1;
+        for (int i = 0; i < TUNNEL_PACKAGES.length; i++) {
+            if (isPackageInstalled(TUNNEL_PACKAGES[i])) {
+                tunnelIdx = i;
+                break;
+            }
+        }
         page.addView(bodyText(
-                "Atau pakai aplikasi Urban VPN resmi: buka, pilih negara, "
-                        + "ketuk Connect, lalu kembali ke Bukit Manager. VPN "
-                        + "Android berlaku untuk seluruh perangkat termasuk "
-                        + "semua slot."));
-        Button urbanBtn = Ui.pillButton(this,
-                urbanInstalled || urbanPremiumInstalled
-                        ? "Buka Urban VPN" : "Unduh Urban VPN di Play Store",
-                theme.sagePale, theme.dark ? theme.text : theme.primary);
-        urbanBtn.setOnClickListener(v -> openUrbanVpn(urbanInstalled, urbanPremiumInstalled));
-        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
-        up.topMargin = Ui.dp(this, 14);
-        page.addView(urbanBtn, up);
+                "Jujur soal batasnya: Bukit Manager versi ini belum menanam "
+                        + "core Xray/tun2socks sendiri. Biner resmi AndroidLibXrayLite "
+                        + "berukuran ±63 MB (semua arsitektur), jauh lebih besar dari "
+                        + "APK Bukit Manager yang ±215 KB, dan binernya tidak bisa ikut "
+                        + "source teks di GitHub. Jadi profil di sini disimpan aman, "
+                        + "diuji, dan disalin ke aplikasi tunnel; koneksinya dijalankan "
+                        + "aplikasi itu, dan status di atas membaca tunnel perangkat "
+                        + "yang sebenarnya — tidak dikarang.\n\n"
+                        + "Cara pakai: ketuk \"Salin tautan\" pada profil, buka "
+                        + (tunnelIdx >= 0 ? TUNNEL_NAMES[tunnelIdx]
+                                : "v2rayNG (pasang sekali dari Play Store)")
+                        + ", impor dari clipboard, lalu tekan Connect. Kembali ke "
+                        + "sini dan periksa IP keluar untuk memastikan IP sudah berubah."));
+        final int openIdx = tunnelIdx;
+        Button tunnelBtn = Ui.pillButton(this,
+                tunnelIdx >= 0 ? "Buka " + TUNNEL_NAMES[tunnelIdx]
+                        : "Pasang v2rayNG (sekali saja)",
+                theme.primary, theme.onPrimary);
+        tunnelBtn.setTextSize(15);
+        tunnelBtn.setOnClickListener(v -> openTunnelApp(openIdx));
+        LinearLayout.LayoutParams tunnelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
+        tunnelLp.topMargin = Ui.dp(this, 12);
+        page.addView(tunnelBtn, tunnelLp);
         page.addView(bodyText(
-                "Catatan: satu VPN aktif berarti semua slot berbagi IP yang sama. "
-                        + "Untuk IP berbeda per akun, ganti negara/server di aplikasi "
-                        + "VPN sebelum membuka slot berikutnya. Bukit Manager tidak "
-                        + "pernah meminta kata sandi atau kredensial VPN-mu."));
+                "Catatan: satu tunnel aktif berarti semua slot berbagi IP yang "
+                        + "sama. Untuk IP berbeda per akun, ganti profil/server di "
+                        + "aplikasi tunnel sebelum membuka slot berikutnya. Tautan "
+                        + "VMess/VLESS berisi UUID rahasia — jangan bagikan ke orang lain."));
         return scroll;
     }
 
-    /** Buka aplikasi VPN bila terpasang; bila belum, Play Store (sekali pasang). */
-    private void openVpnApp(String pkg, boolean installed) {
-        if (installed) {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch != null) {
-                try {
-                    startActivity(launch);
-                    return;
-                } catch (Exception ignored) {
-                }
-            }
+    private View buildVpsProfileCard(VpsProfile profile, VpsProfile.StoreData data) {
+        boolean active = profile.id.equals(data.activeId);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.roundedStroke(theme.card,
+                active ? theme.primary : theme.cardStroke, active ? 2 : 1, 20, this));
+        card.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(Ui.text(this, profile.name, 16, theme.text, true),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (active) {
+            TextView badge = Ui.text(this, " AKTIF ", 10, theme.onPrimary, true);
+            badge.setBackground(Ui.rounded(theme.primary, 999, this));
+            badge.setPadding(Ui.dp(this, 8), Ui.dp(this, 3),
+                    Ui.dp(this, 8), Ui.dp(this, 3));
+            titleRow.addView(badge);
         }
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("market://details?id=" + pkg)));
-        } catch (Exception e) {
+        card.addView(titleRow);
+        card.addView(Ui.text(this, profile.summary(), 13, theme.textMuted, false),
+                marginTop(4));
+        StringBuilder detail = new StringBuilder();
+        if (!profile.path.isEmpty()) detail.append("Path: ").append(profile.path);
+        if (!profile.hostHeader.isEmpty()) {
+            if (detail.length() > 0) detail.append("  •  ");
+            detail.append("Host: ").append(profile.hostHeader);
+        }
+        if (!profile.sni.isEmpty()) {
+            if (detail.length() > 0) detail.append("  •  ");
+            detail.append("SNI: ").append(profile.sni);
+        }
+        if (detail.length() > 0) {
+            card.addView(Ui.text(this, detail.toString(), 12, theme.textMuted, false),
+                    marginTop(2));
+        }
+        TextView testResult = Ui.text(this, "", 12, theme.textMuted, false);
+        card.addView(testResult, marginTop(6));
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        Button select = Ui.pillButton(this, active ? "Profil aktif" : "Jadikan aktif",
+                active ? theme.sagePale : theme.primary,
+                active ? theme.textMuted : theme.onPrimary);
+        select.setEnabled(!active);
+        select.setOnClickListener(v -> {
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
-                        "https://play.google.com/store/apps/details?id=" + pkg)));
-            } catch (Exception ignored) {
-                Toast.makeText(this, "Tidak bisa membuka Play Store",
+                VpsProfile.StoreData fresh = VpsProfile.load(this);
+                fresh.activeId = profile.id;
+                VpsProfile.save(this, fresh);
+                showTab(2);
+            } catch (Exception e) {
+                Toast.makeText(this, "Gagal menyimpan: " + e.getMessage(),
                         Toast.LENGTH_LONG).show();
             }
+        });
+        row1.addView(select, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        Button test = Ui.pillButton(this, "Tes server", theme.sagePale,
+                theme.dark ? theme.text : theme.primary);
+        test.setOnClickListener(v -> {
+            testResult.setText("Menghubungi " + profile.host + ":"
+                    + profile.port + "\u2026");
+            new Thread(() -> {
+                String result = testReachability(profile);
+                runOnUiThread(() -> testResult.setText(result));
+            }).start();
+        });
+        LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 42), 1f);
+        testLp.leftMargin = Ui.dp(this, 8);
+        row1.addView(test, testLp);
+        card.addView(row1, marginTop(10));
+
+        Button connect = Ui.pillButton(this,
+                "\u25B6  Hubungkan (via aplikasi tunnel)",
+                theme.primary, theme.onPrimary);
+        connect.setOnClickListener(v -> {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "profil-vps", profile.link));
+            }
+            Toast.makeText(this, "Tautan \u201C" + profile.name
+                    + "\u201D tersalin. Impor dari clipboard di aplikasi "
+                    + "tunnel lalu tekan Connect.", Toast.LENGTH_LONG).show();
+            int idx = -1;
+            for (int i = 0; i < TUNNEL_PACKAGES.length; i++) {
+                if (isPackageInstalled(TUNNEL_PACKAGES[i])) { idx = i; break; }
+            }
+            openTunnelApp(idx);
+        });
+        card.addView(connect, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        Button copy = Ui.pillButton(this, "Salin tautan", theme.sagePale,
+                theme.dark ? theme.text : theme.primary);
+        copy.setOnClickListener(v -> {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "profil-vps", profile.link));
+                Toast.makeText(this, "Tautan tersalin. Impor dari clipboard "
+                        + "di aplikasi tunnel.", Toast.LENGTH_LONG).show();
+            }
+        });
+        row2.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        Button delete = Ui.pillButton(this, "Hapus", Color.TRANSPARENT,
+                Ui.dangerColor(theme));
+        delete.setOnClickListener(v -> Ui.showThemedConfirm(this,
+                "Hapus profil VPS?",
+                "Profil \"" + profile.name + "\" (" + profile.summary()
+                        + ") akan dihapus dari perangkat ini. Server VPS-nya "
+                        + "sendiri tidak terpengaruh.",
+                "Hapus", true, () -> {
+                    try {
+                        VpsProfile.StoreData fresh = VpsProfile.load(this);
+                        fresh.profiles.removeIf(p -> p.id.equals(profile.id));
+                        if (profile.id.equals(fresh.activeId)) {
+                            fresh.activeId = fresh.profiles.isEmpty()
+                                    ? "" : fresh.profiles.get(0).id;
+                        }
+                        VpsProfile.save(this, fresh);
+                        showTab(2);
+                    } catch (Exception e) {
+                        Toast.makeText(this, "Gagal menghapus: " + e.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                }));
+        LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(0,
+                Ui.dp(this, 42), 1f);
+        delLp.leftMargin = Ui.dp(this, 8);
+        row2.addView(delete, delLp);
+        card.addView(row2, marginTop(8));
+        return card;
+    }
+
+    /** Tes jangkauan TCP host:port profil; hasil jujur apa adanya. */
+    private String testReachability(VpsProfile profile) {
+        long start = System.currentTimeMillis();
+        try (java.net.Socket socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress(profile.host, profile.port),
+                    6000);
+            long ms = System.currentTimeMillis() - start;
+            return "\u2713 Server terjangkau (" + ms + " ms). Ini tes koneksi "
+                    + "TCP saja; tunnel tetap dijalankan aplikasi tunnel.";
+        } catch (Exception e) {
+            return "\u2717 Server tidak terjangkau: "
+                    + (e.getMessage() == null ? e.getClass().getSimpleName()
+                            : e.getMessage());
         }
     }
 
-    private void openUrbanVpn(boolean urbanInstalled, boolean urbanPremiumInstalled) {
-        String pkg = urbanInstalled ? URBAN_VPN_PACKAGE
-                : urbanPremiumInstalled ? URBAN_VPN_PREMIUM_PACKAGE : null;
-        if (pkg != null) {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+    /**
+     * IP keluar + kota/negara perangkat saat ini lewat layanan IP publik
+     * HTTPS (ipapi.co, cadangan ipify/checkip). Label apa adanya.
+     */
+    private String fetchExitIp() {
+        try {
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                    new java.net.URL("https://ipapi.co/json/").openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setRequestProperty("User-Agent", "BukitManager/1.2.3");
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(),
+                            StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line);
+            }
+            org.json.JSONObject o = new org.json.JSONObject(sb.toString());
+            String ip = o.optString("ip", "").trim();
+            String city = o.optString("city", "").trim();
+            String country = o.optString("country_name", "").trim();
+            if (!ip.isEmpty()) {
+                StringBuilder out = new StringBuilder(ip);
+                if (!city.isEmpty() || !country.isEmpty()) {
+                    out.append(" (");
+                    if (!city.isEmpty()) out.append(city);
+                    if (!city.isEmpty() && !country.isEmpty()) out.append(", ");
+                    out.append(country).append(")");
+                }
+                return out.toString();
+            }
+        } catch (Exception ignored) {
+        }
+        String[] urls = {"https://api.ipify.org", "https://checkip.amazonaws.com"};
+        for (String url : urls) {
+            try {
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                        new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(),
+                                StandardCharsets.UTF_8))) {
+                    String line = reader.readLine();
+                    if (line != null && !line.trim().isEmpty()) return line.trim();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private void openUrl(String url, String label) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak bisa membuka " + label,
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Buka aplikasi tunnel terpasang; bila belum, Play Store v2rayNG. */
+    private void openTunnelApp(int installedIdx) {
+        if (installedIdx >= 0) {
+            Intent launch = getPackageManager()
+                    .getLaunchIntentForPackage(TUNNEL_PACKAGES[installedIdx]);
             if (launch != null) {
                 try {
                     startActivity(launch);
@@ -1099,15 +1428,14 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        // Belum terpasang: Play Store (market:// dengan fallback https).
         try {
             startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("market://details?id=" + URBAN_VPN_PACKAGE)));
+                    Uri.parse("market://details?id=" + TUNNEL_PACKAGES[0])));
         } catch (Exception e) {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
                         "https://play.google.com/store/apps/details?id="
-                                + URBAN_VPN_PACKAGE)));
+                                + TUNNEL_PACKAGES[0])));
             } catch (Exception ignored) {
                 Toast.makeText(this, "Tidak bisa membuka Play Store",
                         Toast.LENGTH_LONG).show();
@@ -1453,21 +1781,19 @@ public class MainActivity extends Activity {
                         + "bukan sisa kuota). Ketuk chip untuk mengisi manual. "
                         + "Aplikasi tidak mengarang sisa kuota."));
 
-        page.addView(sectionTitle("Ninja VPN & VPN Lainnya"));
+        page.addView(sectionTitle("VPS (VMess / VLESS)"));
         page.addView(bodyText(
-                "Pilihan utama halaman VPN adalah Ninja VPN: gratis tanpa "
-                        + "daftar akun, dipasang sekali saja, sesudah itu cukup "
-                        + "dibuka dari Bukit Manager dan menekan Connect. Ninja "
-                        + "adalah aplikasi terpisah, jadi tidak bisa diaktifkan "
-                        + "dari dalam Bukit Manager tanpa memasangnya sekali. "
-                        + "Extension Urban VPN Proxy hanya untuk browser komputer "
-                        + "dan tidak bisa aktif di Android WebView; halaman VPN "
-                        + "menyediakan tombol ke halaman resminya, peringatan "
-                        + "keamanan soal laporan pengumpulan percakapan AI oleh "
-                        + "extension itu, status VPN perangkat yang nyata, dan "
-                        + "tombol aplikasi Urban VPN sebagai pilihan kedua. VPN "
-                        + "berlaku untuk seluruh perangkat termasuk semua slot; "
-                        + "Bukit Manager tidak menyediakan server VPN sendiri."));
+                "Halaman VPN lama (Ninja/Urban) dihapus sejak 1.2.3 dan "
+                        + "diganti halaman VPS gaya Gemuse: impor tautan "
+                        + "vmess:// atau vless://, profil tersimpan terenkripsi "
+                        + "AES-GCM dengan kunci Android Keystore, ada tes "
+                        + "jangkauan server dan pemeriksaan IP keluar. Core "
+                        + "Xray belum ditanam (biner resminya ±63 MB, APK ini "
+                        + "±215 KB), jadi koneksi tunnel dijalankan aplikasi "
+                        + "tunnel seperti v2rayNG/NekoBox/sing-box; status "
+                        + "tunnel di halaman VPS membaca keadaan perangkat "
+                        + "yang sebenarnya. Tunnel berlaku untuk seluruh "
+                        + "perangkat termasuk semua slot."));
 
         page.addView(sectionTitle("Slot, Favorit & Grup"));
         page.addView(bodyText(
@@ -1497,8 +1823,8 @@ public class MainActivity extends Activity {
                         + "sebagai template. Slot target yang sedang terbuka menerimanya "
                         + "sekarang, slot target lain saat dibuka.\n"
                         + "4. Monitor menunjukkan status slot & broadcast, Sesi daftar "
-                        + "akun terakhir aktif, VPN berisi Ninja VPN + status "
-                        + "VPN perangkat. Chip token di atas percakapan slot "
+                        + "akun terakhir aktif, VPS berisi profil VMess/VLESS "
+                        + "terenkripsi + status tunnel & IP keluar. Chip token di atas percakapan slot "
                         + "menampilkan persen token akun itu.\n\n"
                         + "Catatan: 200 slot tersedia dan sesinya tersimpan terpisah, tetapi "
                         + "jumlah slot aktif bersamaan dibatasi RAM HP. Android dapat menutup "
@@ -1509,7 +1835,7 @@ public class MainActivity extends Activity {
         page.addView(bodyText("Bukit Manager versi " + UpdateCheck.CURRENT_VERSION + "\n"
                 + Store.SLOT_COUNT + " slot multi-platform (Muse/Claude/Gemini/ChatGPT) "
                         + "\u2022 Grid akun \u2022 Foto profil \u2022 Chip token persen \u2022 "
-                        + "Reset profil \u2022 Kamera di tombol + \u2022 Ninja VPN\n"
+                        + "Reset profil \u2022 Kamera di tombol + \u2022 VPS VMess/VLESS\n"
                 + "Untuk update, instal APK baru menimpa versi lama (jangan uninstall) "
                 + "agar sesi akun tetap tersimpan."));
 
