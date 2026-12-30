@@ -93,6 +93,7 @@ public class VpsTunnelService extends Service {
                 : intent.getStringExtra(EXTRA_PROFILE_ID);
         new Thread(() -> {
             try {
+                VpsTunnel.cleanupDuplicateProfiles(this);
                 VpsProfile.StoreData data = VpsProfile.load(this);
                 VpsProfile target = null;
                 for (VpsProfile p : data.profiles) {
@@ -113,14 +114,30 @@ public class VpsTunnelService extends Service {
                 // Muse menolaknya, otomatis lanjut ke profil
                 // berikutnya; profil yang lolos uji Muse yang dipakai
                 // dan dijadikan aktif.
+                // Target sudah sehat: pakai yang ada, jangan
+                // hubungkan ulang / picu error-reshuffle (1.3.9).
+                if (VpsTunnel.isProfileActive(this, target.id)) {
+                    if (!target.id.equals(data.activeId)) {
+                        data.activeId = target.id;
+                        try { VpsProfile.save(this, data); }
+                        catch (Exception ignored) { }
+                    }
+                    VpsTunnel.promoteHealthyProfile(this);
+                    startForegroundWith("Terhubung: " + target.name);
+                    startHeartbeat();
+                    return;
+                }
                 java.util.List<VpsProfile> attempts =
                         new java.util.ArrayList<>();
                 attempts.add(target);
                 if (!profileOnly) {
                     for (VpsProfile p : data.profiles) {
-                        if (!p.id.equals(target.id) && attempts.size() < 6) {
-                            attempts.add(p);
+                        if (attempts.size() >= 6) break;
+                        boolean sameServer = false;
+                        for (VpsProfile a : attempts) {
+                            if (a.sameServer(p)) sameServer = true;
                         }
+                        if (!sameServer) attempts.add(p);
                     }
                 }
                 VpsTunnel.State s = null;
@@ -180,7 +197,11 @@ public class VpsTunnelService extends Service {
                 if (!profileOnly) VpsTunnel.writeError(this, "", e.getMessage());
                 Intent err = new Intent(VpsTunnel.ACTION_TUNNEL_STATE);
                 err.setPackage(getPackageName());
-                err.putExtra(EXTRA_ERROR, e.getMessage());
+                // Profil lain sudah sehat: error lama ini tidak
+                // boleh memicu reshuffle lagi (1.3.9).
+                if (!VpsTunnel.hasHealthyProfile(this)) {
+                    err.putExtra(EXTRA_ERROR, e.getMessage());
+                }
                 sendBroadcast(err);
                 if (!VpsTunnel.coreRunning()) {
                     stopForeground(true);
@@ -265,6 +286,7 @@ public class VpsTunnelService extends Service {
                                 + "menghidupkan kembali ("
                                 + reviveAttempts + "/3)\u2026");
                         try {
+                            VpsTunnel.cleanupDuplicateProfiles(this);
                             VpsProfile.StoreData data =
                                     VpsProfile.load(this);
                             VpsProfile target = null;

@@ -12,6 +12,32 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.9
+
+- **Profil duplikat server sama dibersihkan** — impor/reshuffle
+  config dengan protokol + host + port yang sama tidak lagi
+  membuat profil baru (dulu dedupe hanya membandingkan tautan
+  persis, jadi VMess India server yang sama dengan nama/host
+  header berbeda menumpuk dua profil yang statusnya bertabrakan).
+  Duplikat lama dibersihkan sekali jalan saat dashboard/slot/
+  service dibuka: profil aktif/sehat dipertahankan, penetapan
+  slot diarahkan ke profil itu, entri error duplikat dibuang.
+- **Layar tahan dan kartu status satu keadaan sehat** — sehat =
+  terhubung + heartbeat segar + IP keluar terverifikasi. Layar
+  "Wajib lewat VPS" tidak muncul bila profil aktif terhubung
+  sehat, dan pemeriksaan berkalanya memakai definisi yang sama
+  dengan kartu status.
+- **Reshuffle berhenti begitu ada profil sehat** — status error
+  profil lama/duplikat tidak lagi memicu pengacakan; kandidat
+  reshuffle server sama memakai profil tersimpan (sehat = berhenti,
+  tidak sehat = cari server lain). Halaman Muse error sungguhan
+  tetap boleh reshuffle ke server lain.
+- **Tombol kartu profil tidak tumpang tindih** — baris
+  "Jadikan aktif/Tes server" dan tombol Hubungkan diberi tinggi
+  serta jarak atas eksplisit.
+- Sinyal wilayah tetap seperti 1.3.8/1.3.0 (tanpa hook
+  document-start, preset wilayah opt-in manual).
+
 ## Baru di 1.3.8
 
 - **Sinyal wilayah dikembalikan seperti 1.3.0** — laporan Alea:

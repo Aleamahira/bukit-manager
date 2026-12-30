@@ -186,19 +186,43 @@ public final class VpsTunnel {
     }
 
     /**
-     * Tunnel dianggap aktif bila file keadaan bilang terhubung DAN
-     * heartbeat-nya segar (service menulis ulang tiap 10 detik selama
-     * core hidup; jendela 90 detik sejak 1.3.5 agar jeda doze/MIUI
-     * tidak membuat layar tahan muncul padahal tunnel diaktifkan). JANGAN memeriksa port dengan socket di sini:
-     * isActive dipanggil dari thread UI, dan socket di thread UI
-     * selalu gagal di Android (NetworkOnMainThreadException) —
-     * itulah sebab status dulu selalu "Belum terhubung" dan layar
-     * tahan Wajib VPS muncul walau tunnel sebenarnya jalan.
+     * Keadaan sehat satu entri tunnel (1.3.9): fase terhubung,
+     * heartbeat segar (<90 detik; service menulis ulang tiap 10
+     * detik selama core hidup, jendela lebar agar jeda doze/MIUI
+     * tidak membuat layar tahan muncul padahal tunnel diaktifkan),
+     * DAN IP keluar sudah terverifikasi lewat tunnel. Definisi ini
+     * dipakai sama oleh kartu status, layar tahan Wajib VPS, dan
+     * penjaga reshuffle, supaya ketiganya tidak bertabrakan lagi
+     * (screenshot Alea: profil AKTIF Terhubung IP Mumbai, tetapi
+     * layar tahan tetap muncul dan profil duplikat error memicu
+     * pengacakan). JANGAN memeriksa port dengan socket di sini:
+     * dipanggil dari thread UI, socket di thread UI selalu gagal.
      */
+    static boolean isHealthyEntry(String phase, long heartbeatAt,
+                                  String exitIp, long now) {
+        return "connected".equals(phase)
+                && heartbeatAt > 0 && now - heartbeatAt < 90000
+                && exitIp != null && !exitIp.trim().isEmpty();
+    }
+
+    private static boolean entryHealthy(JSONObject e, long now) {
+        return e != null && isHealthyEntry(e.optString("phase"),
+                e.optLong("heartbeatAt", 0), e.optString("exitIp"), now);
+    }
+
+    private static boolean sharedHealthy(State s, long now) {
+        if (!s.running) return false;
+        String ip = s.exitIp;
+        if (ip == null || ip.trim().isEmpty()) {
+            JSONObject e = s.profiles.optJSONObject(s.profileId);
+            ip = e == null ? "" : e.optString("exitIp");
+        }
+        return isHealthyEntry(s.phase, s.heartbeatAt, ip, now);
+    }
+
+    /** Tunnel bersama aktif sehat (kartu status + layar tahan). */
     public static boolean isActive(Context ctx) {
-        State s = readState(ctx);
-        return s.running && "connected".equals(s.phase)
-                && System.currentTimeMillis() - s.heartbeatAt < 90000;
+        return sharedHealthy(readState(ctx), System.currentTimeMillis());
     }
 
     public static boolean isConnecting(Context ctx) {
@@ -207,13 +231,99 @@ public final class VpsTunnel {
                 && System.currentTimeMillis() - s.updatedAt < 120000;
     }
 
+    /** Profil ini terhubung sehat (instance sendiri atau bersama). */
     public static boolean isProfileActive(Context ctx, String profileId) {
         if (profileId == null || profileId.isEmpty()) return isActive(ctx);
         State s = readState(ctx);
-        if (profileId.equals(s.profileId) && isActive(ctx)) return true;
+        long now = System.currentTimeMillis();
+        if (profileId.equals(s.profileId) && sharedHealthy(s, now)) {
+            return true;
+        }
+        return entryHealthy(s.profiles.optJSONObject(profileId), now);
+    }
+
+    /** Ada profil mana pun yang terhubung sehat saat ini? */
+    public static boolean hasHealthyProfile(Context ctx) {
+        return healthyProfileId(ctx, null) != null;
+    }
+
+    /** Profil AKTIF (pilihan user) terhubung sehat? */
+    public static boolean hasActiveHealthyProfile(Context ctx) {
+        try {
+            String activeId = VpsProfile.load(ctx).activeId;
+            return activeId != null && !activeId.isEmpty()
+                    && isProfileActive(ctx, activeId);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Id profil sehat pertama (tunnel bersama didahulukan), selain
+     * excludeId; null bila tidak ada. Dipakai menghentikan
+     * reshuffle/status error profil lama begitu ada yang sehat.
+     */
+    public static String healthyProfileId(Context ctx, String excludeId) {
+        State s = readState(ctx);
+        long now = System.currentTimeMillis();
+        if (sharedHealthy(s, now) && s.profileId != null
+                && !s.profileId.isEmpty()
+                && !s.profileId.equals(excludeId)) {
+            return s.profileId;
+        }
+        java.util.Iterator<String> it = s.profiles.keys();
+        while (it.hasNext()) {
+            String id = it.next();
+            if (id.equals(excludeId)) continue;
+            if (entryHealthy(s.profiles.optJSONObject(id), now)) return id;
+        }
+        return null;
+    }
+
+    private static int entryPort(State s, String profileId) {
         JSONObject e = s.profiles.optJSONObject(profileId);
-        return e != null && "connected".equals(e.optString("phase"))
-                && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 90000;
+        int port = e == null ? 0 : e.optInt("port", 0);
+        return port > 0 ? port : XrayConfig.HTTP_PORT;
+    }
+
+    /** Port proxy tunnel bersama sehat (instance sendiri bisa beda). */
+    private static int sharedHealthyPort(State s, long now) {
+        return sharedHealthy(s, now) ? entryPort(s, s.profileId) : 0;
+    }
+
+    /**
+     * Slot ini sudah punya jalur tunnel sehat? Menghormati
+     * penetapan per slot; penetapan duplikat server sama dengan
+     * tunnel bersama yang sehat juga sehat (sebelum pembersihan
+     * duplikat sempat jalan), dan penetapan basi yang profilnya
+     * sudah hilang kembali ikut tunnel bersama/profil aktif.
+     */
+    public static boolean isHealthyForSlot(Context ctx, int slot) {
+        if (!Store.slotAccountProxy(ctx, slot).isEmpty()) return true;
+        String a = Store.slotVpsAssignment(ctx, slot);
+        if ("none".equals(a)) return true;
+        if (a.isEmpty()) {
+            return isActive(ctx) || hasActiveHealthyProfile(ctx);
+        }
+        if (isProfileActive(ctx, a)) return true;
+        State s = readState(ctx);
+        if (!sharedHealthy(s, System.currentTimeMillis())) {
+            return hasActiveHealthyProfile(ctx)
+                    && a.equals(VpsProfile.load(ctx).activeId);
+        }
+        try {
+            VpsProfile.StoreData data = VpsProfile.load(ctx);
+            VpsProfile assigned = null;
+            VpsProfile shared = null;
+            for (VpsProfile pr : data.profiles) {
+                if (pr.id.equals(a)) assigned = pr;
+                if (pr.id.equals(s.profileId)) shared = pr;
+            }
+            if (assigned == null) return true; // penetapan basi
+            return shared != null && assigned.sameServer(shared);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static JSONObject profileState(Context ctx, String profileId) {
@@ -222,39 +332,51 @@ public final class VpsTunnel {
 
     public static int connectedInstanceCount(Context ctx) {
         State s = readState(ctx);
+        long now = System.currentTimeMillis();
         int n = 0;
         java.util.Iterator<String> it = s.profiles.keys();
         while (it.hasNext()) {
-            JSONObject e = s.profiles.optJSONObject(it.next());
-            if (e != null && "connected".equals(e.optString("phase"))
-                    && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 90000) n++;
+            if (entryHealthy(s.profiles.optJSONObject(it.next()), now)) n++;
         }
         return n;
     }
 
-    /** Port proxy untuk slot ini, 0 = tanpa proxy. Menghormati
-     *  penetapan per slot; proxy hanya bila profilnya terbukti aktif. */
+    /** Port proxy untuk slot ini, 0 = tanpa proxy. Proxy hanya
+     *  dipasang ke tunnel yang terbukti sehat. */
     public static int slotProxyPort(Context ctx, int slot) {
-        if (slot <= 0) return isActive(ctx) ? XrayConfig.HTTP_PORT : 0;
+        State s = readState(ctx);
+        long now = System.currentTimeMillis();
+        int sharedPort = sharedHealthyPort(s, now);
+        if (slot <= 0) return sharedPort;
         String a = Store.slotVpsAssignment(ctx, slot);
         if ("none".equals(a)) return 0;
-        if (a.isEmpty()) return isActive(ctx) ? XrayConfig.HTTP_PORT : 0;
-        if (!isProfileActive(ctx, a)) return 0;
-        State s = readState(ctx);
-        if (a.equals(s.profileId) && isActive(ctx)) return XrayConfig.HTTP_PORT;
-        JSONObject e = s.profiles.optJSONObject(a);
-        return e == null ? 0 : e.optInt("port", 0);
+        if (a.isEmpty()) {
+            if (sharedPort > 0) return sharedPort;
+            // Profil aktif sehat sebagai instance sendiri: slot
+            // bersama memakainya, selaras kartu status/layar tahan.
+            try {
+                String activeId = VpsProfile.load(ctx).activeId;
+                if (activeId != null && !activeId.isEmpty()
+                        && entryHealthy(
+                                s.profiles.optJSONObject(activeId), now)) {
+                    return entryPort(s, activeId);
+                }
+            } catch (Exception ignored) {
+            }
+            return 0;
+        }
+        if (isProfileActive(ctx, a)) return entryPort(s, a);
+        // Penetapan duplikat/basi: pakai tunnel bersama sehat
+        // server yang sama, jangan arahkan ke port error duplikat.
+        if (sharedPort > 0 && isHealthyForSlot(ctx, slot)) return sharedPort;
+        return 0;
     }
 
     /**
      * Tunnel memang diharapkan aktif untuk slot ini (1.3.3): fase
      * keadaan terhubung/menghubungkan untuk tunnel bersama atau
-     * profil khusus slot itu. Berbeda dari slotProxyPort()>0 yang
-     * menuntut heartbeat segar — saat core mati heartbeat menjadi
-     * basi dan port terbaca 0, padahal tunnel seharusnya aktif dan
-     * ProxyController slot masih menunjuk port mati itu
-     * (ERR_PROXY_CONNECTION_FAILED di HP Alea). Penetapan "none"
-     * dan Account Proxy manual bukan urusan tunnel VPS.
+     * profil khusus slot itu. Penetapan "none" dan Account Proxy
+     * manual bukan urusan tunnel VPS.
      */
     public static boolean tunnelExpectedForSlot(Context ctx, int slot) {
         if (!Store.slotAccountProxy(ctx, slot).isEmpty()) return false;
@@ -271,14 +393,123 @@ public final class VpsTunnel {
     }
 
     /**
-     * Tunnel diharapkan aktif tetapi heartbeat-nya basi/mati:
-     * core kemungkinan dibunuh Android atau putus diam-diam.
-     * ProxyController tidak boleh dibiarkan menunjuk port mati ini.
+     * Tunnel diharapkan aktif tetapi tidak sehat (heartbeat basi,
+     * IP belum terverifikasi, atau core mati). Bila slot sudah
+     * punya jalur sehat (termasuk tunnel bersama server sama),
+     * ini BUKAN basi dan tidak boleh memicu reshuffle lagi.
      */
     public static boolean tunnelStaleForSlot(Context ctx, int slot) {
         return tunnelExpectedForSlot(ctx, slot)
+                && !isHealthyForSlot(ctx, slot)
                 && slotProxyPort(ctx, slot) <= 0
                 && !isConnecting(ctx);
+    }
+
+    /**
+     * Jadikan profil sehat yang ada sebagai tunnel bersama di file
+     * keadaan (1.3.9), bila tunnel bersama sedang tidak sehat dan
+     * tidak sedang menghubungkan profil lain. Dengan begitu kartu
+     * status, layar tahan, dan proxy slot membaca keadaan yang
+     * sama. Mengembalikan true bila ada profil sehat.
+     */
+    public static synchronized boolean promoteHealthyProfile(Context ctx) {
+        State s = readState(ctx);
+        long now = System.currentTimeMillis();
+        if (sharedHealthy(s, now)) return true;
+        if ("connecting".equals(s.phase)
+                && now - s.updatedAt < 120000) {
+            return hasHealthyProfile(ctx);
+        }
+        String healthyId = healthyProfileId(ctx, null);
+        if (healthyId == null) return false;
+        JSONObject e = s.profiles.optJSONObject(healthyId);
+        if (e == null) return false;
+        s.running = true;
+        s.phase = "connected";
+        s.profileId = healthyId;
+        s.profileName = e.optString("profileName", s.profileName);
+        s.exitIp = e.optString("exitIp");
+        s.heartbeatAt = e.optLong("heartbeatAt", now);
+        s.progress = "";
+        s.lastError = "";
+        writeState(ctx, s);
+        try {
+            VpsProfile.StoreData data = VpsProfile.load(ctx);
+            if (!healthyId.equals(data.activeId)) {
+                data.activeId = healthyId;
+                VpsProfile.save(ctx, data);
+            }
+        } catch (Exception ignored) {
+        }
+        applyWebViewProxy(ctx);
+        return true;
+    }
+
+    /**
+     * Pembersihan duplikat profil server sama (1.3.9), idempoten:
+     * aman dipanggil dari dashboard, slot (sebelum layar tahan),
+     * dan service. Profil aktif/sehat dipertahankan, penetapan
+     * slot diarahkan ke profil itu, entri keadaan duplikat error
+     * dibuang, dan instance duplikat di proses ini dimatikan.
+     */
+    public static synchronized void cleanupDuplicateProfiles(Context ctx) {
+        try {
+            VpsProfile.StoreData data = VpsProfile.load(ctx);
+            State s = readState(ctx);
+            long now = System.currentTimeMillis();
+            java.util.Map<String, Integer> score =
+                    new java.util.HashMap<>();
+            for (VpsProfile pr : data.profiles) {
+                int sc = 0;
+                JSONObject e = s.profiles.optJSONObject(pr.id);
+                if (entryHealthy(e, now)) sc += 100;
+                if (pr.id.equals(s.profileId)
+                        && sharedHealthy(s, now)) sc += 50;
+                if (pr.id.equals(data.activeId)) sc += 40;
+                if (e != null && "connected".equals(
+                        e.optString("phase"))) sc += 10;
+                if (e != null && "error".equals(
+                        e.optString("phase"))) sc -= 20;
+                score.put(pr.id, sc);
+            }
+            java.util.Map<String, String> removed =
+                    VpsProfile.dedupeByServer(data, score);
+            java.util.Set<String> validIds = new java.util.HashSet<>();
+            for (VpsProfile pr : data.profiles) validIds.add(pr.id);
+            Store.remapVpsAssignments(ctx, removed, validIds);
+            if (removed.isEmpty()) {
+                promoteHealthyProfile(ctx);
+                return;
+            }
+            VpsProfile.save(ctx, data);
+            for (String removedId : removed.keySet()) {
+                stopProfileLocked(removedId);
+                s.profiles.remove(removedId);
+            }
+            String mappedShared = removed.get(s.profileId);
+            if (mappedShared != null) {
+                s.profileId = mappedShared;
+                for (VpsProfile pr : data.profiles) {
+                    if (pr.id.equals(mappedShared)) {
+                        s.profileName = pr.name;
+                    }
+                }
+                JSONObject e = s.profiles.optJSONObject(mappedShared);
+                if (entryHealthy(e, now)) {
+                    s.running = true;
+                    s.phase = "connected";
+                    s.exitIp = e.optString("exitIp");
+                    s.heartbeatAt = e.optLong("heartbeatAt", now);
+                    s.lastError = "";
+                    s.progress = "";
+                }
+            }
+            writeState(ctx, s);
+            promoteHealthyProfile(ctx);
+            applyWebViewProxy(ctx);
+        } catch (Exception ignored) {
+            // Pembersihan gagal tidak boleh menghalangi slot/dashboard.
+        }
     }
 
     /**
@@ -354,8 +585,45 @@ public final class VpsTunnel {
      * slot dicabut lewat broadcast. Pemulihan/reshuffle dipicu
      * pemanggil (MainActivity) sesudah ini.
      */
-    public static synchronized void markUnhealthy(Context ctx,
+    /**
+     * Mengembalikan true bila tunnel bersama benar-benar ditandai
+     * tidak sehat (pemanggil boleh reshuffle). Bila profil lain
+     * sudah terhubung sehat, profil itu dipromosikan dan false
+     * dikembalikan: status error profil lama tidak boleh memicu
+     * pengacakan lagi (1.3.9).
+     */
+    public static synchronized boolean markUnhealthy(Context ctx,
                                                   String reason) {
+        State before = readState(ctx);
+        if (healthyProfileId(ctx, before.profileId) != null) {
+            // Matikan hanya instance bersama yang tidak sehat,
+            // lalu pakai profil sehat yang sudah ada.
+            if (before.profileId != null
+                    && !before.profileId.isEmpty()) {
+                stopProfileLocked(before.profileId);
+                if (before.profileId.equals(sharedProfileId)) {
+                    sharedProfileId = "";
+                }
+                JSONObject e = before.profiles.optJSONObject(
+                        before.profileId);
+                if (e != null) {
+                    try {
+                        e.put("phase", "error");
+                        e.put("exitIp", "");
+                        e.put("lastError", reason);
+                        e.put("heartbeatAt", 0);
+                    } catch (Exception ignored) {
+                    }
+                }
+                before.running = false;
+                before.phase = "error";
+                before.exitIp = "";
+                before.heartbeatAt = 0;
+                writeStateQuiet(ctx, before);
+            }
+            promoteHealthyProfile(ctx);
+            return false;
+        }
         suppressReviveUntil = System.currentTimeMillis() + 5 * 60 * 1000L;
         State s = readState(ctx);
         String profileId = s.profileId;
@@ -384,6 +652,7 @@ public final class VpsTunnel {
         }
         writeState(ctx, s);
         applyWebViewProxy(ctx);
+        return true;
     }
 
     /** Cabut ProxyController proses ini tanpa syarat (1.3.3). */
@@ -443,6 +712,9 @@ public final class VpsTunnel {
     /** Tulis keadaan gagal: status konsisten + alasan tampil di UI. */
     public static void writeError(Context ctx, String profileName,
                                   String message) {
+        // Error profil lama tidak menimpa tunnel yang sudah sehat
+        // (1.3.9): promosikan profil sehat dan berhenti di sini.
+        if (promoteHealthyProfile(ctx)) return;
         State prev = readState(ctx);
         State s = new State();
         s.museDiag = prev.museDiag;
@@ -697,15 +969,26 @@ public final class VpsTunnel {
                         && proxyPortOpen(ports.getOrDefault(en.getKey(), 0));
             } catch (Throwable ignored) { }
             JSONObject e = s.profiles.optJSONObject(en.getKey());
+            if (e != null && "error".equals(e.optString("phase"))) {
+                // Instance sisa profil error/duplikat: matikan, jangan
+                // hitung hidup (menghalangi revive/reshuffle sehat).
+                ok = false;
+            }
             if (ok) {
                 alive++;
                 if (e != null) {
                     try { e.put("heartbeatAt", System.currentTimeMillis()); }
                     catch (Exception ignored) { }
                 }
-                if (en.getKey().equals(s.profileId)) {
+                if (en.getKey().equals(s.profileId)
+                        && e != null && "connected".equals(
+                                e.optString("phase"))
+                        && !e.optString("exitIp").trim().isEmpty()) {
                     s.heartbeatAt = System.currentTimeMillis();
                     s.running = true; s.phase = "connected";
+                    if (s.exitIp == null || s.exitIp.trim().isEmpty()) {
+                        s.exitIp = e.optString("exitIp");
+                    }
                 }
             } else {
                 stopProfileLocked(en.getKey());

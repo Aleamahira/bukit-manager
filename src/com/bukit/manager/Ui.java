@@ -88,6 +88,9 @@ public final class Ui {
         b.setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 18), dp(ctx, 8));
         b.setMinHeight(0);
         b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setIncludeFontPadding(false);
         b.setStateListAnimator(null);
         return b;
     }

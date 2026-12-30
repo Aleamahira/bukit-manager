@@ -278,6 +278,10 @@ public abstract class SlotActivity extends Activity {
         if (theme.dark) flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         else flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         getWindow().getDecorView().setSystemUiVisibility(flags);
+        // Bersihkan duplikat profil server sama (1.3.9) SEBELUM
+        // pemeriksaan basi/layar tahan, agar penetapan slot menunjuk
+        // profil aktif sehat, bukan duplikat error-nya.
+        VpsTunnel.cleanupDuplicateProfiles(this);
         // Penanda reset dari dashboard: sesi dibersihkan sebelum halaman
         // dimuat (di bawah, setelah WebView dibuat) dan slot tetap tampil
         // "Belum dibuka" sampai dibuka lagi sebagai slot kosong.
@@ -985,6 +989,13 @@ public abstract class SlotActivity extends Activity {
         if (Store.hasManualProxy(this, slotNumber())
                 || (!wajib && !VpsTunnel.tunnelExpectedForSlot(
                         this, slotNumber()))) return false;
+        // Sudah sehat dan pemicunya bukan halaman Muse error:
+        // jangan reshuffle (status error profil lama/duplikat
+        // tidak boleh mengacak lagi, 1.3.9).
+        boolean pageError = reason.contains("Ada masalah")
+                || reason.contains("isi percakapan Muse");
+        if (!pageError && VpsTunnel.isHealthyForSlot(
+                this, slotNumber())) return false;
         lastAutoReshuffleTriggerAt = now;
         Toast.makeText(this,
                 "Server VPS ini tidak stabil (" + reason

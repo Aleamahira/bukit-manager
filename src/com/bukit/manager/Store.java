@@ -462,6 +462,50 @@ public final class Store {
         saveSettings(ctx, p);
     }
 
+    /**
+     * Arahkan penetapan slot dari profil duplikat yang dibersihkan
+     * (1.3.9) ke profil server sama yang dipertahankan, dan hapus
+     * penetapan yang menunjuk profil yang sudah tidak ada (slot
+     * kembali ikut tunnel bersama, bukan ditahan layar Wajib VPS
+     * oleh id basi). Satu kali baca/tulis pengaturan.
+     */
+    public static void remapVpsAssignments(Context ctx,
+            java.util.Map<String, String> removedToKept,
+            java.util.Set<String> validProfileIds) {
+        Properties p = loadSettings(ctx);
+        boolean changed = false;
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String a = p.getProperty("vps_" + i);
+            if (a == null || a.isEmpty() || "none".equals(a)) continue;
+            String mapped = removedToKept == null ? null
+                    : removedToKept.get(a);
+            if (mapped != null) {
+                p.setProperty("vps_" + i, mapped);
+                changed = true;
+            } else if (validProfileIds != null
+                    && !validProfileIds.contains(a)) {
+                p.remove("vps_" + i);
+                changed = true;
+            }
+        }
+        if (changed) saveSettings(ctx, p);
+    }
+
+    /** Hapus penetapan slot yang menunjuk profil yang dihapus. */
+    public static void clearVpsAssignmentsForProfile(Context ctx,
+                                                     String profileId) {
+        if (profileId == null || profileId.isEmpty()) return;
+        Properties p = loadSettings(ctx);
+        boolean changed = false;
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            if (profileId.equals(p.getProperty("vps_" + i))) {
+                p.remove("vps_" + i);
+                changed = true;
+            }
+        }
+        if (changed) saveSettings(ctx, p);
+    }
+
     /** Tunnel untuk slot ini aktif? Menghormati penetapan per slot:
      *  "none" bebas, profil khusus harus profil itu yang terhubung,
      *  bersama memakai tunnel bersama / VPN sistem. */
@@ -471,8 +515,16 @@ public final class Store {
                 && !"direct".equalsIgnoreCase(manual.trim())) return true;
         String a = slotVpsAssignment(ctx, slot);
         if ("none".equals(a)) return true;
-        if (!a.isEmpty()) return VpsTunnel.isProfileActive(ctx, a) || isSystemVpn(ctx);
-        return isTunnelActive(ctx);
+        // Keadaan sehat yang sama dengan kartu status (1.3.9):
+        // terhubung + heartbeat segar + IP keluar terverifikasi,
+        // untuk profil penetapan slot ini, profil aktif, atau
+        // tunnel bersama server yang sama.
+        if (!a.isEmpty()) {
+            return VpsTunnel.isHealthyForSlot(ctx, slot) || isSystemVpn(ctx);
+        }
+        return isTunnelActive(ctx)
+                || VpsTunnel.hasActiveHealthyProfile(ctx)
+                || isSystemVpn(ctx);
     }
 
     static boolean isSystemVpn(Context ctx) {

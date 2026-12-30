@@ -18,6 +18,7 @@ import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -59,6 +60,100 @@ public final class VpsProfile {
     public String mode = "";        // xhttp mode
     public boolean allowInsecure = false;
     public String link = "";          // tautan asli (rahasia, terenkripsi saat disimpan)
+
+    /**
+     * Kunci server untuk dedupe (1.3.9): protokol + host + port.
+     * Nama profil, host header/SNI, UUID, dan isi tautan TIDAK ikut,
+     * karena config gratis server yang sama sering datang lagi
+     * dengan nama/host header berbeda (mis. VMess India 63 ms dan
+     * 68 ms sama-sama 152.67.8.205:80) dan dulu menumpuk jadi dua
+     * profil yang statusnya bertabrakan.
+     */
+    public String serverKey() {
+        String h = host == null ? "" : host.trim().toLowerCase(Locale.ROOT);
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        String proto = protocol == null ? ""
+                : protocol.trim().toLowerCase(Locale.ROOT);
+        return proto + "://" + h + ":" + port;
+    }
+
+    public boolean sameServer(VpsProfile other) {
+        return other != null && serverKey().equals(other.serverKey());
+    }
+
+    /** Profil tersimpan dengan server sama seperti kandidat, atau null. */
+    public static VpsProfile findSameServer(StoreData data,
+                                            VpsProfile candidate) {
+        if (data == null || candidate == null) return null;
+        for (VpsProfile p : data.profiles) {
+            if (p.sameServer(candidate)) return p;
+        }
+        return null;
+    }
+
+    /**
+     * Tambah profil hanya bila servernya belum ada; bila sudah ada,
+     * pakai profil lama itu (impor/reshuffle tidak membuat duplikat).
+     * Mengembalikan profil yang dipakai (lama atau baru).
+     */
+    public static VpsProfile addOrReuse(StoreData data,
+                                        VpsProfile candidate) {
+        VpsProfile existing = findSameServer(data, candidate);
+        if (existing != null) return existing;
+        data.profiles.add(candidate);
+        return candidate;
+    }
+
+    /**
+     * Bersihkan profil duplikat server sama (1.3.9). Satu profil
+     * dipertahankan per server: skor tertinggi menang (pemanggil
+     * memberi skor dari keadaan tunnel: sehat/aktif paling tinggi),
+     * seri = yang lebih dulu tersimpan. activeId diarahkan ke
+     * profil yang dipertahankan. Mengembalikan peta id terhapus ->
+     * id yang dipertahankan, agar penetapan slot bisa diarahkan.
+     */
+    public static Map<String, String> dedupeByServer(
+            StoreData data, Map<String, Integer> scoreById) {
+        Map<String, String> removedToKept = new LinkedHashMap<>();
+        if (data == null) return removedToKept;
+        Map<String, VpsProfile> keptByKey = new LinkedHashMap<>();
+        List<VpsProfile> kept = new ArrayList<>();
+        for (VpsProfile p : data.profiles) {
+            String key = p.serverKey();
+            VpsProfile keptProfile = keptByKey.get(key);
+            if (keptProfile == null) {
+                keptByKey.put(key, p);
+                kept.add(p);
+                continue;
+            }
+            int scoreNew = scoreById == null ? 0
+                    : scoreById.getOrDefault(p.id, 0);
+            int scoreKept = scoreById == null ? 0
+                    : scoreById.getOrDefault(keptProfile.id, 0);
+            if (scoreNew > scoreKept) {
+                removedToKept.put(keptProfile.id, p.id);
+                kept.set(kept.indexOf(keptProfile), p);
+                keptByKey.put(key, p);
+            } else {
+                removedToKept.put(p.id, keptProfile.id);
+            }
+        }
+        if (!removedToKept.isEmpty()) {
+            data.profiles.clear();
+            data.profiles.addAll(kept);
+            String mappedActive = removedToKept.get(data.activeId);
+            if (mappedActive != null) data.activeId = mappedActive;
+        }
+        boolean activeExists = false;
+        for (VpsProfile p : data.profiles) {
+            if (p.id.equals(data.activeId)) activeExists = true;
+        }
+        if (!activeExists) {
+            data.activeId = data.profiles.isEmpty()
+                    ? "" : data.profiles.get(0).id;
+        }
+        return removedToKept;
+    }
 
     public String summary() {
         StringBuilder sb = new StringBuilder();

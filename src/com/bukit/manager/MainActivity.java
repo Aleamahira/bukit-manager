@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
             "auto_reshuffle_reason";
     private int autoReshuffleReturnSlot = 0;
     private String autoReshufflePendingProfileId = "";
+    private String autoReshuffleReason = "";
     private long autoReshuffleChainStartedAt = 0;
     private EditText vpsNameBox;
     private EditText vpsImportBox;
@@ -114,6 +115,9 @@ public class MainActivity extends Activity {
         } else {
             registerReceiver(tunnelReceiver, tunnelFilter);
         }
+        // Bersihkan profil duplikat server sama (1.3.9) sebelum
+        // status/proxy dibaca, agar profil aktif sehat yang dipakai.
+        VpsTunnel.cleanupDuplicateProfiles(this);
         VpsTunnel.applyWebViewProxy(this);
         buildUi();
         UpdateCheck.checkQuietly(this);
@@ -142,6 +146,27 @@ public class MainActivity extends Activity {
         intent.removeExtra(EXTRA_AUTO_RESHUFFLE_SLOT);
         String reason = intent.getStringExtra(EXTRA_AUTO_RESHUFFLE_REASON);
         autoReshuffleReturnSlot = slot;
+        autoReshuffleReason = reason == null ? "" : reason;
+        VpsTunnel.cleanupDuplicateProfiles(this);
+        // Slot sudah punya jalur sehat dan pemicunya hanya status
+        // basi/layar tahan: jangan reshuffle, langsung kembali.
+        // Halaman Muse error sungguhan tetap boleh reshuffle ke
+        // server lain walau tunnel sehat.
+        if (VpsTunnel.isHealthyForSlot(this, slot)
+                && !autoReshuffleReason.contains("Ada masalah")
+                && !autoReshuffleReason.contains(
+                        "isi percakapan Muse")) {
+            autoReshuffleReturnSlot = 0;
+            autoReshufflePendingProfileId = "";
+            autoReshuffleTries = 0;
+            autoReshuffleInFlight = false;
+            Toast.makeText(this,
+                    "Tunnel sudah terhubung sehat. Kembali ke slot "
+                            + slot + "\u2026", Toast.LENGTH_LONG).show();
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(() -> openSlot(slot), 500);
+            return;
+        }
         long now = System.currentTimeMillis();
         if (!autoReshuffleInFlight
                 && now - autoReshuffleChainStartedAt > 10 * 60 * 1000L) {
@@ -1156,7 +1181,8 @@ public class MainActivity extends Activity {
                             && error.equals(lastHandledTunnelError)
                             && now - lastHandledTunnelErrorAt < 5000;
                     if (museFail && !duplicateBroadcast
-                            && !autoReshuffleInFlight) {
+                            && !autoReshuffleInFlight
+                            && !stopAutoReshuffleIfHealthy()) {
                         lastHandledTunnelError = error;
                         lastHandledTunnelErrorAt = now;
                         startAutoReshuffle();
@@ -1171,7 +1197,39 @@ public class MainActivity extends Activity {
      * tautan tidak valid) sampai batas 8 percobaan, dengan progres
      * terlihat di status + toast.
      */
+    /**
+     * Berhenti reshuffle begitu ada profil terhubung sehat (1.3.9),
+     * kecuali pemicunya halaman Muse error sungguhan dari slot
+     * (server sehat untuk IP/endpoint tetapi ditolak Muse: tetap
+     * cari server LAIN, bukan server sama lagi).
+     */
+    private boolean stopAutoReshuffleIfHealthy() {
+        VpsTunnel.cleanupDuplicateProfiles(this);
+        boolean pageError = autoReshuffleReason.contains("Ada masalah")
+                || autoReshuffleReason.contains("isi percakapan Muse");
+        boolean healthy = autoReshuffleReturnSlot > 0
+                ? VpsTunnel.isHealthyForSlot(this,
+                        autoReshuffleReturnSlot)
+                : VpsTunnel.hasHealthyProfile(this);
+        if (!healthy || pageError) return false;
+        autoReshuffleInFlight = false;
+        autoReshuffleTries = 0;
+        autoReshufflePendingProfileId = "";
+        int slot = autoReshuffleReturnSlot;
+        autoReshuffleReturnSlot = 0;
+        String msg = "Tunnel sudah terhubung sehat; reshuffle "
+                + "otomatis berhenti.";
+        if (vpsFetchStatus != null) vpsFetchStatus.setText(msg);
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        if (slot > 0) {
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(() -> openSlot(slot), 600);
+        }
+        return true;
+    }
+
     private void startAutoReshuffle() {
+        if (stopAutoReshuffleIfHealthy()) return;
         if (autoReshuffleTries >= 8) {
             autoReshuffleInFlight = false;
             autoReshuffleReturnSlot = 0;
@@ -1229,6 +1287,7 @@ public class MainActivity extends Activity {
     /** Lanjutkan rantai reshuffle setelah satu langkah gagal. */
     private void continueAutoReshuffle(String why) {
         autoReshuffleInFlight = false;
+        if (stopAutoReshuffleIfHealthy()) return;
         if (vpsFetchStatus != null && why != null && !why.isEmpty()) {
             vpsFetchStatus.setText(why + " Melanjutkan reshuffle "
                     + "otomatis…");
@@ -1272,6 +1331,10 @@ public class MainActivity extends Activity {
     }
 
     private View buildVpsPage() {
+        // Daftar profil + kartu status membaca keadaan bersih yang
+        // sama: duplikat server sama dibersihkan, profil aktif
+        // sehat dipertahankan (1.3.9).
+        VpsTunnel.cleanupDuplicateProfiles(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -1357,7 +1420,17 @@ public class MainActivity extends Activity {
                                 + "terhubung, tetapi IP keluar lewat "
                                 + "tunnel gagal diperiksa. Mengacak "
                                 + "config lain otomatis\u2026";
-                        VpsTunnel.markUnhealthy(this, reason);
+                        boolean marked = VpsTunnel.markUnhealthy(
+                                this, reason);
+                        if (!marked) {
+                            // Profil lain sudah sehat: pakai itu,
+                            // jangan reshuffle lagi (1.3.9).
+                            exitIp.setText("Profil VPS lain sudah "
+                                    + "terhubung sehat dan dipakai; "
+                                    + "reshuffle tidak diperlukan.");
+                            showTab(2);
+                            return;
+                        }
                         exitIp.setText("IP keluar: gagal diperiksa "
                                 + "lewat tunnel \u2014 tunnel ditandai "
                                 + "tidak sehat, reshuffle otomatis "
@@ -1618,13 +1691,21 @@ public class MainActivity extends Activity {
                 VpsProfile profile = VpsProfile.parse(raw);
                 String customName = nameBox.getText().toString().trim();
                 if (!customName.isEmpty()) profile.name = customName;
+                VpsTunnel.cleanupDuplicateProfiles(this);
                 VpsProfile.StoreData data = VpsProfile.load(this);
-                for (VpsProfile existing : data.profiles) {
-                    if (existing.link.equals(profile.link)) {
-                        Toast.makeText(this, "Profil ini sudah tersimpan: "
-                                + existing.name, Toast.LENGTH_LONG).show();
-                        return;
-                    }
+                VpsProfile existing = VpsProfile.findSameServer(
+                        data, profile);
+                if (existing != null) {
+                    data.activeId = existing.id;
+                    VpsProfile.save(this, data);
+                    Toast.makeText(this,
+                            "Server ini sudah tersimpan sebagai \u201C"
+                                    + existing.name
+                                    + "\u201D; profil itu yang dipakai, "
+                                    + "tidak dibuat duplikat.",
+                            Toast.LENGTH_LONG).show();
+                    showTab(2);
+                    return;
                 }
                 data.profiles.add(profile);
                 if (data.activeId.isEmpty()) data.activeId = profile.id;
@@ -1748,7 +1829,8 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
             }
         });
-        row1.addView(select, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        row1.addView(select, new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f));
         Button test = Ui.pillButton(this, "Tes server", theme.sagePale,
                 theme.dark ? theme.text : theme.primary);
         test.setOnClickListener(v -> {
@@ -1760,10 +1842,13 @@ public class MainActivity extends Activity {
             }).start();
         });
         LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(0,
-                Ui.dp(this, 42), 1f);
+                Ui.dp(this, 46), 1f);
         testLp.leftMargin = Ui.dp(this, 8);
         row1.addView(test, testLp);
-        card.addView(row1, marginTop(10));
+        LinearLayout.LayoutParams row1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+        row1Lp.topMargin = Ui.dp(this, 12);
+        card.addView(row1, row1Lp);
 
         boolean connectedHere = VpsTunnel.isProfileActive(this, profile.id);
         Button connect = Ui.pillButton(this,
@@ -1797,8 +1882,12 @@ public class MainActivity extends Activity {
                 VpsTunnelService.connect(this, profile.id);
             }
         });
-        card.addView(connect, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
+        LinearLayout.LayoutParams connectLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this, 48));
+        connectLp.topMargin = Ui.dp(this, 10);
+        card.addView(connect, connectLp);
         if (!connectedHere) {
             Button connectOwn = Ui.pillButton(this,
                     "\u25B6  Hubungkan untuk slot tertentu saja",
@@ -1832,7 +1921,7 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
             }
         });
-        row2.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
+        row2.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f));
         Button delete = Ui.pillButton(this, "Hapus", Color.TRANSPARENT,
                 Ui.dangerColor(theme));
         delete.setOnClickListener(v -> Ui.showThemedConfirm(this,
@@ -1842,6 +1931,8 @@ public class MainActivity extends Activity {
                         + "sendiri tidak terpengaruh.",
                 "Hapus", true, () -> {
                     try {
+                        VpsTunnelService.disconnectProfile(
+                                this, profile.id);
                         VpsProfile.StoreData fresh = VpsProfile.load(this);
                         fresh.profiles.removeIf(p -> p.id.equals(profile.id));
                         if (profile.id.equals(fresh.activeId)) {
@@ -1849,6 +1940,8 @@ public class MainActivity extends Activity {
                                     ? "" : fresh.profiles.get(0).id;
                         }
                         VpsProfile.save(this, fresh);
+                        Store.clearVpsAssignmentsForProfile(
+                                this, profile.id);
                         showTab(2);
                     } catch (Exception e) {
                         Toast.makeText(this, "Gagal menghapus: " + e.getMessage(),
@@ -1856,10 +1949,13 @@ public class MainActivity extends Activity {
                     }
                 }));
         LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(0,
-                Ui.dp(this, 42), 1f);
+                Ui.dp(this, 46), 1f);
         delLp.leftMargin = Ui.dp(this, 8);
         row2.addView(delete, delLp);
-        card.addView(row2, marginTop(8));
+        LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+        row2Lp.topMargin = Ui.dp(this, 10);
+        card.addView(row2, row2Lp);
         return card;
     }
 
@@ -1879,6 +1975,67 @@ public class MainActivity extends Activity {
         }
     }
 
+
+
+    /**
+     * Kandidat reshuffle otomatis (1.3.9): server sama dengan profil
+     * tersimpan TIDAK dibuat duplikat. Profil lama sehat = reshuffle
+     * berhenti dan kembali ke slot; profil lama tidak sehat (atau
+     * halaman Muse menolak server sehat itu) = lanjut mencari
+     * server lain. Server baru disimpan, dijadikan aktif, lalu
+     * dihubungkan + diuji seperti sebelumnya.
+     */
+    private void autoConnectCandidate(VpsProfile parsed,
+                                      TextView status) throws Exception {
+        VpsTunnel.cleanupDuplicateProfiles(this);
+        VpsProfile.StoreData data = VpsProfile.load(this);
+        VpsProfile existing = VpsProfile.findSameServer(data, parsed);
+        if (existing != null) {
+            data.activeId = existing.id;
+            VpsProfile.save(this, data);
+            boolean pageError = autoReshuffleReason.contains("Ada masalah")
+                    || autoReshuffleReason.contains(
+                            "isi percakapan Muse");
+            if (VpsTunnel.isProfileActive(this, existing.id)
+                    && !pageError) {
+                autoReshuffleInFlight = false;
+                autoReshuffleTries = 0;
+                autoReshufflePendingProfileId = "";
+                int slot = autoReshuffleReturnSlot;
+                autoReshuffleReturnSlot = 0;
+                status.setText("Server ini sudah tersimpan sebagai \u201C"
+                        + existing.name + "\u201D dan terhubung sehat; "
+                        + "reshuffle berhenti, tidak dibuat duplikat.");
+                if (slot > 0) {
+                    new android.os.Handler(
+                            android.os.Looper.getMainLooper())
+                            .postDelayed(() -> openSlot(slot), 600);
+                }
+                return;
+            }
+            continueAutoReshuffle("Config terpilih servernya sama "
+                    + "dengan profil tersimpan \u201C" + existing.name
+                    + "\u201D; mencari server lain.");
+            return;
+        }
+        data.profiles.add(parsed);
+        data.activeId = parsed.id;
+        VpsProfile.save(this, data);
+        status.setText("Menghubungkan otomatis: " + parsed.name
+                + " \u2014 menguji Muse\u2026");
+        autoReshuffleInFlight = false;
+        autoReshufflePendingProfileId = parsed.id;
+        String assign = autoReshuffleReturnSlot > 0
+                ? Store.slotVpsAssignment(this, autoReshuffleReturnSlot)
+                : "";
+        if (!assign.isEmpty() && !"none".equals(assign)) {
+            Store.setSlotVpsAssignment(this, autoReshuffleReturnSlot,
+                    parsed.id);
+            VpsTunnelService.connectProfile(this, parsed.id);
+        } else {
+            VpsTunnelService.connect(this, parsed.id);
+        }
+    }
 
     /**
      * Ambil config dari sumber terpilih (1.3.4): Serendib Nodes
@@ -1927,40 +2084,7 @@ public class MainActivity extends Activity {
                         try {
                             VpsProfile parsed = VpsProfile.parse(pick.link);
                             parsed.name = pick.name;
-                            VpsProfile.StoreData data =
-                                    VpsProfile.load(this);
-                            VpsProfile existing = null;
-                            for (VpsProfile e : data.profiles) {
-                                if (e.link.equals(parsed.link)) {
-                                    existing = e;
-                                }
-                            }
-                            if (existing == null) {
-                                data.profiles.add(parsed);
-                                existing = parsed;
-                            }
-                            data.activeId = existing.id;
-                            VpsProfile.save(this, data);
-                            status.setText("Menghubungkan otomatis: "
-                                    + existing.name
-                                    + " \u2014 menguji Muse\u2026");
-                            autoReshuffleInFlight = false;
-                            autoReshufflePendingProfileId = existing.id;
-                            String assign = autoReshuffleReturnSlot > 0
-                                    ? Store.slotVpsAssignment(this,
-                                            autoReshuffleReturnSlot)
-                                    : "";
-                            if (!assign.isEmpty()
-                                    && !"none".equals(assign)) {
-                                Store.setSlotVpsAssignment(this,
-                                        autoReshuffleReturnSlot,
-                                        existing.id);
-                                VpsTunnelService.connectProfile(this,
-                                        existing.id);
-                            } else {
-                                VpsTunnelService.connect(this,
-                                        existing.id);
-                            }
+                            autoConnectCandidate(parsed, status);
                         } catch (Exception e) {
                             continueAutoReshuffle("Gagal menyimpan/"
                                     + "menghubungkan config cadangan: "
@@ -2122,46 +2246,7 @@ public class MainActivity extends Activity {
                                     // hubungkan + uji Muse lagi.
                                     try {
                                         parsed.name = entry.suggestedName();
-                                        VpsProfile.StoreData data =
-                                                VpsProfile.load(this);
-                                        VpsProfile existing = null;
-                                        for (VpsProfile e : data.profiles) {
-                                            if (e.link.equals(parsed.link)) {
-                                                existing = e;
-                                            }
-                                        }
-                                        if (existing == null) {
-                                            data.profiles.add(parsed);
-                                            existing = parsed;
-                                        }
-                                        data.activeId = existing.id;
-                                        VpsProfile.save(this, data);
-                                        status.setText("Menghubungkan "
-                                                + "otomatis: "
-                                                + existing.name
-                                                + " — menguji Muse…");
-                                        autoReshuffleInFlight = false;
-                                        autoReshufflePendingProfileId =
-                                                existing.id;
-                                        // Slot berprofil khusus: config
-                                        // baru menjadi profil slot itu
-                                        // dan dihubungkan sebagai
-                                        // instance sendiri.
-                                        String assign = autoReshuffleReturnSlot > 0
-                                                ? Store.slotVpsAssignment(this,
-                                                        autoReshuffleReturnSlot)
-                                                : "";
-                                        if (!assign.isEmpty()
-                                                && !"none".equals(assign)) {
-                                            Store.setSlotVpsAssignment(this,
-                                                    autoReshuffleReturnSlot,
-                                                    existing.id);
-                                            VpsTunnelService.connectProfile(
-                                                    this, existing.id);
-                                        } else {
-                                            VpsTunnelService.connect(this,
-                                                    existing.id);
-                                        }
+                                        autoConnectCandidate(parsed, status);
                                     } catch (Exception e) {
                                         status.setText("Gagal menyimpan/"
                                                 + "menghubungkan config "
