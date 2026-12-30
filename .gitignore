@@ -24,3 +24,7 @@ __pycache__/
 .idea/
 *.iml
 local.properties
+
+# Core Xray/WebKit hasil fetch-core.sh (biner, unduh resmi)
+libs/
+.core-cache/

@@ -12,6 +12,27 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.2.4
+
+- **Tunnel VPS terhubung langsung dari dalam aplikasi — tanpa
+  install aplikasi lain.** Core **Xray resmi** (AndroidLibXrayLite
+  v26.12.22, `libgojni.so` arm64-v8a + armeabi-v7a) ditanam di APK
+  dan dijalankan sebagai proxy lokal HTTP/SOCKS di `127.0.0.1`;
+  WebView tiap slot diarahkan ke proxy itu lewat AndroidX WebKit
+  **ProxyController** di proses slot masing-masing. Tombol
+  **Hubungkan** pada profil menyalakan core, lalu status
+  "terhubung" hanya tampil setelah **tes IP keluar lewat tunnel
+  berhasil** (IP + kota/negara ditampilkan, mis. Mumbai, India);
+  bila tes gagal core dimatikan dan alasannya ditampilkan.
+  **Putuskan** mematikan core dan mencabut proxy semua slot.
+  Service foreground menjaga tunnel tetap hidup saat dashboard
+  ditutup. Saklar **Wajib lewat VPS** tetap menahan slot bila
+  tunnel mati. APK membesar menjadi ±25 MB karena core-nya; itu
+  diterima demi tidak perlu memasang v2rayNG.
+- Profil REALITY kini membaca `pbk`/`sid`/`spx`/`fp` dari tautan;
+  VMess membaca `aid`/`scy`. Konfigurasi Xray dihasilkan dari
+  profil aktif (TCP/WS/gRPC/HTTPUpgrade/XHTTP, TLS/REALITY, flow).
+
 ## Baru di 1.2.3
 
 - **Halaman VPN dihapus, diganti VPS (gaya Gemuse)** — tab bawah kini
@@ -240,14 +261,14 @@ pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.2.3.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.2.4.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.2.3: lihat catatan rilis v1.2.3 di GitHub.
+SHA-256 APK rilis 1.2.4: lihat catatan rilis v1.2.4 di GitHub.
 
 ## Cara Pakai
 
@@ -270,9 +291,10 @@ SHA-256 APK rilis 1.2.3: lihat catatan rilis v1.2.3 di GitHub.
    tersimpan, atau "Simpan sebagai template" untuk menyimpan pesan baru.
    **Bukit Talk** adalah jalan pintas broadcast + akun terakhir aktif.
 5. **Monitor** menunjukkan status slot & broadcast, **Sesi** daftar akun
-   terakhir aktif, dan **VPN** berisi Ninja VPN sebagai pilihan utama
-   (pasang sekali, lalu aktifkan dari sini), status VPN perangkat, dan
-   Urban VPN sebagai pilihan kedua. Chip token di atas percakapan slot
+   terakhir aktif, dan **VPS** berisi profil VMess/VLESS terenkripsi
+   yang terhubung langsung dari dalam aplikasi (core Xray bawaan,
+   tanpa aplikasi tunnel lain) beserta IP keluar terverifikasi.
+   Chip token di atas percakapan slot
    menampilkan persen token akun itu; ketuk chip untuk mengisi manual.
 6. Di **Pengaturan**, ekspor backup JSON sebelum ganti HP atau untuk
    berjaga-jaga; impor untuk memulihkan pengaturan. Sesi login tidak
@@ -309,13 +331,12 @@ SHA-256 APK rilis 1.2.3: lihat catatan rilis v1.2.3 di GitHub.
   (berlabel "halaman"), atau perkiraan token teks percakapan yang
   terlihat (berlabel "perkiraan", bukan sisa kuota). Aplikasi tidak
   mengarang sisa kuota.
-- Ninja VPN adalah aplikasi terpisah yang harus dipasang sekali; tidak
-  ada cara sah mengaktifkan server Ninja dari dalam Bukit Manager tanpa
-  aplikasi mereka, dan ekstensi Chrome Ninja/Urban tidak bisa berjalan
-  di Android WebView / Chrome Android. Halaman VPN menampilkan status
-  VPN sistem yang nyata dan jalan pintas membuka Ninja VPN (pilihan
-  utama), aplikasi Urban VPN, atau halaman extension Urban beserta
-  peringatan keamanannya. VPN berlaku untuk seluruh perangkat.
+- Tunnel VPS bawaan mengarahkan lalu lintas **WebView slot** lewat
+  proxy lokal core Xray; aplikasi lain di HP tidak ikut lewat tunnel
+  (bukan VPN sistem). Satu tunnel aktif berarti semua slot berbagi
+  IP keluar yang sama. Config gratis dari penyedia publik berarti
+  lalu lintas melewati server orang lain — pakai untuk kebutuhan
+  region, bukan perbankan/sandi penting.
 - Reset profil membersihkan sesi dari proses slot itu sendiri: bila slot
   tidak sedang berjalan, sesi baru benar-benar terhapus saat slot dibuka
   sekali lagi (sebelum halaman dimuat); metadata profil sudah hilang dari
@@ -330,13 +351,23 @@ SHA-256 APK rilis 1.2.3: lihat catatan rilis v1.2.3 di GitHub.
 
 ## Cara Build dari Source
 
-Tanpa Gradle/AndroidX — Java murni, dibangun manual dengan
-aapt2 → javac → d8 → zipalign → apksigner.
+Tanpa Gradle — Java murni, dibangun manual dengan
+aapt2 → javac → d8 → zipalign → apksigner. Core Xray
+(AndroidLibXrayLite, MPL-2.0) dan AndroidX WebKit (Apache-2.0)
+diunduh resmi oleh `fetch-core.sh` dengan verifikasi SHA-256 ke
+folder `libs/` (biner tidak ikut repo teks):
+
+- `libv2ray.aar` v26.12.22 dari
+  github.com/2dust/AndroidLibXrayLite/releases — SHA-256
+  `6dd2e2a0d7a07713790b96109020667594db920153c5a0e924a7dbfa166330e0`
+- `webkit-1.13.0.aar` dari Google Maven — SHA-256
+  `001c836ea612e835991288a7a66877f25288e4cf5ec89729ee7ae066e3491a35`
 
 Prasyarat:
 
 - JDK 17
-- Android SDK: `platforms;android-34` dan `build-tools;34.0.0`
+- Android SDK: `platforms;android-34` dan `build-tools;35.0.0`
+  (d8 34 crash membaca bytecode core Xray terbaru)
 - Python 3 (+ Pillow hanya bila ingin membuat ulang ikon)
 
 Lalu:
@@ -349,7 +380,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.2.3.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.2.4.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -366,7 +397,8 @@ res/                     resource Android + ikon semua densitas
 gen_slots.py             generate AndroidManifest + 200 SlotNActivity ke build/
 make_icons.py            generate logo/ikon B + bukit (ivory emerald)
 build.sh                 script build APK end-to-end
+fetch-core.sh            unduh + verifikasi core Xray & AndroidX WebKit ke libs/
 ```
 
-Package: `com.bukit.manager` • versionName 1.2.3 • versionCode 9 •
+Package: `com.bukit.manager` • versionName 1.2.4 • versionCode 10 •
 minSdk 28 • targetSdk 34.

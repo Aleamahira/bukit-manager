@@ -110,6 +110,12 @@ public abstract class SlotActivity extends Activity {
             if (Store.ACTION_BROADCAST.equals(intent.getAction())) {
                 broadcastRetries = 0;
                 tryDeliverBroadcast();
+            } else if (VpsTunnel.ACTION_PROXY_CHANGED.equals(intent.getAction())) {
+                // Tunnel VPS baru terhubung/putus: terapkan proxy di
+                // proses slot ini lalu muat ulang agar lalu lintas
+                // berikutnya lewat jalur yang benar.
+                VpsTunnel.applyWebViewProxy(SlotActivity.this);
+                if (webView != null && pageLoaded) webView.reload();
             } else if (Store.ACTION_RESET_SLOT.equals(intent.getAction())
                     && intent.getIntExtra("slot", 0) == slotNumber()) {
                 // Profil slot ini di-reset dari dashboard/dialog Edit saat
@@ -163,8 +169,9 @@ public abstract class SlotActivity extends Activity {
         TextView msg = Ui.text(this,
                 "Saklar \u201CWajib lewat VPS\u201D menyala, tetapi tunnel "
                         + "belum aktif, jadi slot ini tidak dibuka lewat jalur "
-                        + "biasa. Hubungkan profil VPS dulu di aplikasi tunnel "
-                        + "(mis. v2rayNG), lalu kembali dan periksa lagi.",
+                        + "biasa. Hubungkan profil VPS dulu di tab VPS "
+                        + "dashboard (tombol Hubungkan, tanpa aplikasi lain), "
+                        + "lalu kembali dan periksa lagi.",
                 14, theme.textMuted, false);
         msg.setGravity(Gravity.CENTER);
         msg.setLineSpacing(0, 1.35f);
@@ -204,7 +211,7 @@ public abstract class SlotActivity extends Activity {
         // Penanda reset dari dashboard: sesi dibersihkan sebelum halaman
         // dimuat (di bawah, setelah WebView dibuat) dan slot tetap tampil
         // "Belum dibuka" sampai dibuka lagi sebagai slot kosong.
-        // Wajib lewat VPS (1.2.3): Muse/akun tidak dibuka lewat jalur
+        // Wajib lewat VPS: Muse/akun tidak dibuka lewat jalur
         // biasa. Bila saklar menyala dan tunnel belum aktif, slot
         // ditahan di layar peringatan dan halaman tidak dimuat.
         if (Store.wajibVps(this) && !Store.isTunnelActive(this)) {
@@ -340,6 +347,7 @@ public abstract class SlotActivity extends Activity {
         column.addView(progress, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 3)));
 
+        VpsTunnel.applyWebViewProxy(this);
         webView = new WebView(this);
         setupWebView();
         column.addView(webView, new LinearLayout.LayoutParams(
@@ -355,6 +363,7 @@ public abstract class SlotActivity extends Activity {
         // Terima broadcast + perintah reset saat slot ini sedang berjalan.
         IntentFilter filter = new IntentFilter(Store.ACTION_BROADCAST);
         filter.addAction(Store.ACTION_RESET_SLOT);
+        filter.addAction(VpsTunnel.ACTION_PROXY_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(broadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {

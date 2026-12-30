@@ -49,7 +49,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.3 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.4 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
@@ -80,6 +80,15 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Store.migrateTheme120(this);
         platform = Store.dashboardPlatform(this);
+        android.content.IntentFilter tunnelFilter =
+                new android.content.IntentFilter(VpsTunnel.ACTION_TUNNEL_STATE);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(tunnelReceiver, tunnelFilter,
+                    android.content.Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(tunnelReceiver, tunnelFilter);
+        }
+        VpsTunnel.applyWebViewProxy(this);
         buildUi();
         UpdateCheck.checkQuietly(this);
     }
@@ -910,32 +919,33 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------- Halaman VPS (1.2.3, gaya Gemuse) ----------------
+    // ---------------- Halaman VPS (gaya Gemuse) ----------------
     // Menggantikan halaman VPN lama (Ninja/Urban dihapus). Profil
-    // VMess/VLESS diimpor, divalidasi, disimpan terenkripsi Keystore,
-    // diuji jangkauannya, dan dibuka di aplikasi tunnel. Core Xray
-    // tidak dibundel (biner resmi ±63 MB, APK ini ±215 KB) sehingga
-    // status "terhubung" tidak pernah dikarang di sini.
-
-    private static final String[] TUNNEL_PACKAGES = {
-            "com.v2ray.ang",        // v2rayNG
-            "moe.nb4a",             // NekoBox
-            "io.nekohasekai.sfa",   // sing-box
-    };
-    private static final String[] TUNNEL_NAMES = {"v2rayNG", "NekoBox", "sing-box"};
+    // VMess/VLESS diimpor, divalidasi, disimpan terenkripsi Keystore.
+    // Sejak 1.2.4 core Xray resmi ditanam di APK: tombol Hubungkan
+    // menjalankan tunnel langsung dari dalam Bukit Manager (proxy
+    // lokal + ProxyController WebView tiap slot), tanpa memasang
+    // aplikasi tunnel lain. Status terhubung hanya tampil setelah
+    // tes IP keluar lewat proxy berhasil.
 
     private boolean isVpnActive() {
-        return Store.isTunnelActive(this);
+        return VpsTunnel.isActive(this);
     }
 
-    private boolean isPackageInstalled(String pkg) {
-        try {
-            getPackageManager().getPackageInfo(pkg, 0);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
+    private final android.content.BroadcastReceiver tunnelReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context context,
+                                      Intent intent) {
+                    String error = intent.getStringExtra(
+                            VpsTunnelService.EXTRA_ERROR);
+                    if (error != null && !error.isEmpty()) {
+                        Toast.makeText(MainActivity.this, error,
+                                Toast.LENGTH_LONG).show();
+                    }
+                    if (tab == 2) showTab(2);
+                }
+            };
 
     private View buildVpsPage() {
         ScrollView scroll = new ScrollView(this);
@@ -948,28 +958,35 @@ public class MainActivity extends Activity {
         page.addView(bodyText(
                 "Profil koneksi VPS untuk akun-akunmu: impor tautan VMess "
                         + "atau VLESS dari penyedia VPS, simpan terenkripsi di "
-                        + "perangkat ini, uji jangkauan servernya, lalu hubungkan "
-                        + "lewat aplikasi tunnel. Semua slot memakai IP keluar "
-                        + "yang sama selama tunnel aktif."));
+                        + "perangkat ini, lalu ketuk Hubungkan \u2014 tunnel "
+                        + "berjalan langsung dari dalam Bukit Manager (core "
+                        + "Xray bawaan), tanpa memasang aplikasi lain. Semua "
+                        + "slot memakai IP keluar yang sama selama terhubung."));
 
         // --- kartu status koneksi + IP keluar ---
         boolean tunnel = isVpnActive();
+        VpsTunnel.State tunnelState = VpsTunnel.readState(this);
         LinearLayout status = new LinearLayout(this);
         status.setOrientation(LinearLayout.VERTICAL);
         status.setBackground(Ui.roundedStroke(theme.card, theme.cardStroke, 1, 20, this));
         status.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
         status.addView(Ui.text(this,
-                tunnel ? "\u25CF  Tunnel aktif di perangkat"
-                        : "\u25CB  Tunnel belum aktif",
+                tunnel ? "\u25CF  Terhubung: " + tunnelState.profileName
+                        : "\u25CB  Belum terhubung",
                 18, tunnel ? theme.primary : theme.text, true));
-        TextView exitIp = Ui.text(this, "IP keluar: belum diperiksa", 13,
+        TextView exitIp = Ui.text(this, tunnel
+                        && !tunnelState.exitIp.isEmpty()
+                        ? "IP keluar (terverifikasi lewat tunnel): "
+                                + tunnelState.exitIp
+                        : "IP keluar: belum diperiksa", 13,
                 theme.textMuted, false);
         status.addView(exitIp, marginTop(6));
         status.addView(Ui.text(this, tunnel
-                ? "Perangkat sedang memakai tunnel/VPN. IP keluar di bawah "
-                        + "adalah IP yang dilihat situs tujuan."
-                : "Belum ada tunnel aktif. Hubungkan profil VPS di aplikasi "
-                        + "tunnel dulu, lalu periksa lagi di sini.",
+                ? "Lalu lintas WebView semua slot diarahkan lewat server "
+                        + "VPS ini. IP di atas adalah IP yang dilihat "
+                        + "situs tujuan."
+                : "Ketuk Hubungkan pada profil di bawah untuk menyalakan "
+                        + "tunnel bawaan Bukit Manager.",
                 12, theme.textMuted, false), marginTop(4));
         LinearLayout statusBtns = new LinearLayout(this);
         statusBtns.setOrientation(LinearLayout.HORIZONTAL);
@@ -978,7 +995,9 @@ public class MainActivity extends Activity {
         checkIp.setOnClickListener(v -> {
             exitIp.setText("IP keluar: memeriksa\u2026");
             new Thread(() -> {
-                String ip = fetchExitIp();
+                String ip = isVpnActive()
+                        ? VpsTunnel.fetchExitIpViaProxy()
+                        : VpsTunnel.fetchExitIpDirect();
                 runOnUiThread(() -> exitIp.setText(ip == null
                         ? "IP keluar: gagal diperiksa (jaringan?)"
                         : "IP keluar saat ini: " + ip));
@@ -994,6 +1013,19 @@ public class MainActivity extends Activity {
         refreshLp.leftMargin = Ui.dp(this, 10);
         statusBtns.addView(refresh, refreshLp);
         status.addView(statusBtns, marginTop(12));
+        if (tunnel) {
+            Button disconnect = Ui.pillButton(this, "\u25A0  Putuskan tunnel",
+                    Color.TRANSPARENT, Ui.dangerColor(theme));
+            disconnect.setOnClickListener(v -> {
+                VpsTunnelService.disconnect(this);
+                Toast.makeText(this, "Tunnel diputuskan.",
+                        Toast.LENGTH_SHORT).show();
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(() -> showTab(2), 600);
+            });
+            status.addView(disconnect, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
+        }
         page.addView(status, marginTop(12));
 
         // --- panduan alur tutorial (Gebang Studio / Gemuse) ---
@@ -1008,9 +1040,9 @@ public class MainActivity extends Activity {
                         + "ketuk Impor & Simpan Profil.\n"
                         + "4. Nyalakan saklar \u201CWajib lewat VPS\u201D di bawah "
                         + "agar Muse tidak terbuka lewat jalur biasa.\n"
-                        + "5. Ketuk \u201CHubungkan\u201D pada profil: tautan "
-                        + "tersalin dan aplikasi tunnel terbuka; impor dari "
-                        + "clipboard di sana lalu tekan Connect.\n"
+                        + "5. Ketuk \u201CHubungkan\u201D pada profil \u2014 "
+                        + "tunnel langsung jalan dari dalam Bukit Manager, "
+                        + "tanpa memasang aplikasi lain.\n"
                         + "6. Kembali ke sini, ketuk \u201CPeriksa IP keluar\u201D "
                         + "\u2014 pastikan terbaca kota/negara server (di video: "
                         + "Mumbai, India).\n"
@@ -1151,45 +1183,20 @@ public class MainActivity extends Activity {
             page.addView(buildVpsProfileCard(profile, data), marginTop(10));
         }
 
-        // --- batas jujur + aplikasi tunnel ---
-        page.addView(sectionTitle("Menghubungkan Tunnel"));
-        int tunnelIdx = -1;
-        for (int i = 0; i < TUNNEL_PACKAGES.length; i++) {
-            if (isPackageInstalled(TUNNEL_PACKAGES[i])) {
-                tunnelIdx = i;
-                break;
-            }
-        }
+        // --- tunnel bawaan ---
+        page.addView(sectionTitle("Tunnel Bawaan Bukit Manager"));
         page.addView(bodyText(
-                "Jujur soal batasnya: Bukit Manager versi ini belum menanam "
-                        + "core Xray/tun2socks sendiri. Biner resmi AndroidLibXrayLite "
-                        + "berukuran ±63 MB (semua arsitektur), jauh lebih besar dari "
-                        + "APK Bukit Manager yang ±215 KB, dan binernya tidak bisa ikut "
-                        + "source teks di GitHub. Jadi profil di sini disimpan aman, "
-                        + "diuji, dan disalin ke aplikasi tunnel; koneksinya dijalankan "
-                        + "aplikasi itu, dan status di atas membaca tunnel perangkat "
-                        + "yang sebenarnya — tidak dikarang.\n\n"
-                        + "Cara pakai: ketuk \"Salin tautan\" pada profil, buka "
-                        + (tunnelIdx >= 0 ? TUNNEL_NAMES[tunnelIdx]
-                                : "v2rayNG (pasang sekali dari Play Store)")
-                        + ", impor dari clipboard, lalu tekan Connect. Kembali ke "
-                        + "sini dan periksa IP keluar untuk memastikan IP sudah berubah."));
-        final int openIdx = tunnelIdx;
-        Button tunnelBtn = Ui.pillButton(this,
-                tunnelIdx >= 0 ? "Buka " + TUNNEL_NAMES[tunnelIdx]
-                        : "Pasang v2rayNG (sekali saja)",
-                theme.primary, theme.onPrimary);
-        tunnelBtn.setTextSize(15);
-        tunnelBtn.setOnClickListener(v -> openTunnelApp(openIdx));
-        LinearLayout.LayoutParams tunnelLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
-        tunnelLp.topMargin = Ui.dp(this, 12);
-        page.addView(tunnelBtn, tunnelLp);
-        page.addView(bodyText(
-                "Catatan: satu tunnel aktif berarti semua slot berbagi IP yang "
-                        + "sama. Untuk IP berbeda per akun, ganti profil/server di "
-                        + "aplikasi tunnel sebelum membuka slot berikutnya. Tautan "
-                        + "VMess/VLESS berisi UUID rahasia — jangan bagikan ke orang lain."));
+                "Core Xray resmi (AndroidLibXrayLite) ditanam di dalam APK "
+                        + "ini dan berjalan sebagai proxy lokal di perangkat; "
+                        + "WebView tiap slot diarahkan ke proxy itu, jadi "
+                        + "tidak perlu memasang v2rayNG/aplikasi tunnel lain. "
+                        + "Status \u201Cterhubung\u201D hanya tampil setelah "
+                        + "tes IP keluar lewat server berhasil.\n\n"
+                        + "Catatan: satu tunnel aktif berarti semua slot "
+                        + "berbagi IP yang sama. Untuk IP berbeda per akun, "
+                        + "putuskan lalu hubungkan profil/server lain sebelum "
+                        + "membuka slot berikutnya. Tautan VMess/VLESS berisi "
+                        + "UUID rahasia \u2014 jangan bagikan ke orang lain."));
         return scroll;
     }
 
@@ -1268,25 +1275,32 @@ public class MainActivity extends Activity {
         row1.addView(test, testLp);
         card.addView(row1, marginTop(10));
 
+        boolean connectedHere = isVpnActive()
+                && profile.id.equals(VpsTunnel.readState(this).profileId);
         Button connect = Ui.pillButton(this,
-                "\u25B6  Hubungkan (via aplikasi tunnel)",
-                theme.primary, theme.onPrimary);
+                connectedHere ? "\u25A0  Putuskan"
+                        : "\u25B6  Hubungkan",
+                connectedHere ? Color.TRANSPARENT : theme.primary,
+                connectedHere ? Ui.dangerColor(theme) : theme.onPrimary);
         connect.setOnClickListener(v -> {
-            android.content.ClipboardManager cm =
-                    (android.content.ClipboardManager)
-                            getSystemService(CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(android.content.ClipData.newPlainText(
-                        "profil-vps", profile.link));
+            if (connectedHere) {
+                VpsTunnelService.disconnect(this);
+                Toast.makeText(this, "Tunnel diputuskan.",
+                        Toast.LENGTH_SHORT).show();
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(() -> showTab(2), 600);
+            } else {
+                try {
+                    VpsProfile.StoreData fresh = VpsProfile.load(this);
+                    fresh.activeId = profile.id;
+                    VpsProfile.save(this, fresh);
+                } catch (Exception ignored) {
+                }
+                Toast.makeText(this, "Menghubungkan \u201C" + profile.name
+                        + "\u201D\u2026 tes IP keluar berjalan.",
+                        Toast.LENGTH_LONG).show();
+                VpsTunnelService.connect(this, profile.id);
             }
-            Toast.makeText(this, "Tautan \u201C" + profile.name
-                    + "\u201D tersalin. Impor dari clipboard di aplikasi "
-                    + "tunnel lalu tekan Connect.", Toast.LENGTH_LONG).show();
-            int idx = -1;
-            for (int i = 0; i < TUNNEL_PACKAGES.length; i++) {
-                if (isPackageInstalled(TUNNEL_PACKAGES[i])) { idx = i; break; }
-            }
-            openTunnelApp(idx);
         });
         card.addView(connect, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
@@ -1302,8 +1316,8 @@ public class MainActivity extends Activity {
             if (cm != null) {
                 cm.setPrimaryClip(android.content.ClipData.newPlainText(
                         "profil-vps", profile.link));
-                Toast.makeText(this, "Tautan tersalin. Impor dari clipboard "
-                        + "di aplikasi tunnel.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Tautan tersalin.",
+                        Toast.LENGTH_LONG).show();
             }
         });
         row2.addView(copy, new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1f));
@@ -1344,66 +1358,13 @@ public class MainActivity extends Activity {
             socket.connect(new java.net.InetSocketAddress(profile.host, profile.port),
                     6000);
             long ms = System.currentTimeMillis() - start;
-            return "\u2713 Server terjangkau (" + ms + " ms). Ini tes koneksi "
-                    + "TCP saja; tunnel tetap dijalankan aplikasi tunnel.";
+            return "\u2713 Server terjangkau (" + ms + " ms). Ketuk "
+                    + "Hubungkan untuk menyalakan tunnel-nya.";
         } catch (Exception e) {
             return "\u2717 Server tidak terjangkau: "
                     + (e.getMessage() == null ? e.getClass().getSimpleName()
                             : e.getMessage());
         }
-    }
-
-    /**
-     * IP keluar + kota/negara perangkat saat ini lewat layanan IP publik
-     * HTTPS (ipapi.co, cadangan ipify/checkip). Label apa adanya.
-     */
-    private String fetchExitIp() {
-        try {
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
-                    new java.net.URL("https://ipapi.co/json/").openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(6000);
-            conn.setRequestProperty("User-Agent", "BukitManager/1.2.3");
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(),
-                            StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) sb.append(line);
-            }
-            org.json.JSONObject o = new org.json.JSONObject(sb.toString());
-            String ip = o.optString("ip", "").trim();
-            String city = o.optString("city", "").trim();
-            String country = o.optString("country_name", "").trim();
-            if (!ip.isEmpty()) {
-                StringBuilder out = new StringBuilder(ip);
-                if (!city.isEmpty() || !country.isEmpty()) {
-                    out.append(" (");
-                    if (!city.isEmpty()) out.append(city);
-                    if (!city.isEmpty() && !country.isEmpty()) out.append(", ");
-                    out.append(country).append(")");
-                }
-                return out.toString();
-            }
-        } catch (Exception ignored) {
-        }
-        String[] urls = {"https://api.ipify.org", "https://checkip.amazonaws.com"};
-        for (String url : urls) {
-            try {
-                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
-                        new java.net.URL(url).openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(),
-                                StandardCharsets.UTF_8))) {
-                    String line = reader.readLine();
-                    if (line != null && !line.trim().isEmpty()) return line.trim();
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return null;
     }
 
     private void openUrl(String url, String label) {
@@ -1412,34 +1373,6 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Tidak bisa membuka " + label,
                     Toast.LENGTH_LONG).show();
-        }
-    }
-
-    /** Buka aplikasi tunnel terpasang; bila belum, Play Store v2rayNG. */
-    private void openTunnelApp(int installedIdx) {
-        if (installedIdx >= 0) {
-            Intent launch = getPackageManager()
-                    .getLaunchIntentForPackage(TUNNEL_PACKAGES[installedIdx]);
-            if (launch != null) {
-                try {
-                    startActivity(launch);
-                    return;
-                } catch (Exception ignored) {
-                }
-            }
-        }
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("market://details?id=" + TUNNEL_PACKAGES[0])));
-        } catch (Exception e) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
-                        "https://play.google.com/store/apps/details?id="
-                                + TUNNEL_PACKAGES[0])));
-            } catch (Exception ignored) {
-                Toast.makeText(this, "Tidak bisa membuka Play Store",
-                        Toast.LENGTH_LONG).show();
-            }
         }
     }
 
@@ -1787,13 +1720,12 @@ public class MainActivity extends Activity {
                         + "diganti halaman VPS gaya Gemuse: impor tautan "
                         + "vmess:// atau vless://, profil tersimpan terenkripsi "
                         + "AES-GCM dengan kunci Android Keystore, ada tes "
-                        + "jangkauan server dan pemeriksaan IP keluar. Core "
-                        + "Xray belum ditanam (biner resminya ±63 MB, APK ini "
-                        + "±215 KB), jadi koneksi tunnel dijalankan aplikasi "
-                        + "tunnel seperti v2rayNG/NekoBox/sing-box; status "
-                        + "tunnel di halaman VPS membaca keadaan perangkat "
-                        + "yang sebenarnya. Tunnel berlaku untuk seluruh "
-                        + "perangkat termasuk semua slot."));
+                        + "jangkauan server dan pemeriksaan IP keluar. Sejak "
+                        + "1.2.4 core Xray resmi ditanam di APK, jadi tunnel "
+                        + "terhubung langsung dari dalam Bukit Manager tanpa "
+                        + "memasang aplikasi lain; WebView semua slot "
+                        + "diarahkan lewat proxy lokal core itu selama "
+                        + "terhubung."));
 
         page.addView(sectionTitle("Slot, Favorit & Grup"));
         page.addView(bodyText(

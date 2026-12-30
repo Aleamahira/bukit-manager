@@ -202,7 +202,7 @@ public final class Store {
         saveSettings(ctx, p);
     }
 
-    // ---------- wajib lewat VPS (1.2.3) ----------
+    // ---------- wajib lewat VPS ----------
 
     /** Saklar "Wajib lewat VPS": slot tidak dibuka tanpa tunnel aktif. */
     public static boolean wajibVps(Context ctx) {
@@ -216,8 +216,12 @@ public final class Store {
         saveSettings(ctx, p);
     }
 
-    /** True bila perangkat sedang memakai tunnel/VPN (transport VPN). */
+    /**
+     * True bila tunnel VPS bawaan Bukit aktif (core Xray jalan dan
+     * port proxy lokal terbuka) atau perangkat memakai VPN sistem.
+     */
     public static boolean isTunnelActive(Context ctx) {
+        if (VpsTunnel.isActive(ctx)) return true;
         try {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
                     ctx.getSystemService(Context.CONNECTIVITY_SERVICE);

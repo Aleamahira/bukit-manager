@@ -44,13 +44,16 @@ slot_activities = "\n".join(
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.bukit.manager"
-    android:versionCode="9"
-    android:versionName="1.2.3">
+    android:versionCode="10"
+    android:versionName="1.2.4">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Kamera dipakai lewat delegasi intent (ACTION_IMAGE_CAPTURE);
          aplikasi sendiri tidak meminta izin CAMERA. -->
@@ -66,6 +69,7 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="false"
+        android:extractNativeLibs="true"
         android:supportsRtl="true">
 
         <activity
@@ -81,6 +85,12 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
         </activity>
 
 {slot_activities}
+
+        <!-- Service tunnel VPS bawaan (core Xray, proses utama). -->
+        <service
+            android:name=".VpsTunnelService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Penyedia file hasil kamera untuk tombol + di percakapan slot. -->
         <provider

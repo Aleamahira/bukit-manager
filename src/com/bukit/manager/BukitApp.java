@@ -33,5 +33,8 @@ public class BukitApp extends Application {
                 }
             }
         }
+        // Tunnel VPS bawaan (1.2.4): arahkan WebView proses ini ke
+        // proxy lokal core Xray bila tunnel sedang terhubung.
+        VpsTunnel.applyWebViewProxy(this);
     }
 }

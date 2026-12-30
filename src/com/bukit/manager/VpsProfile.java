@@ -27,16 +27,11 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Profil VPS (1.2.3, menggantikan halaman VPN lama, gaya Gemuse):
- * impor tautan vmess:// dan vless://, parse + validasi, simpan
- * terenkripsi AES-GCM dengan kunci Android Keystore.
- *
- * Jujur soal batas: core Xray/tun2socks TIDAK dibundel di versi ini
- * (AAR resmi AndroidLibXrayLite ±63 MB untuk semua ABI, jauh lebih
- * besar dari APK ini yang ±215 KB, dan binernya tidak bisa ikut
- * snapshot teks GitHub sehingga build tidak bisa direproduksi dari
- * source). Profil di sini untuk disimpan aman, diuji jangkauannya,
- * disalin, dan dibuka di aplikasi tunnel (v2rayNG/NekoBox/sing-box).
+ * Profil VPS (gaya Gemuse): impor tautan vmess:// dan vless://,
+ * parse + validasi, simpan terenkripsi AES-GCM dengan kunci Android
+ * Keystore. Sejak 1.2.4 core Xray resmi ditanam di APK (lihat
+ * VpsTunnel/XrayConfig), jadi profil terhubung langsung dari dalam
+ * Bukit Manager tanpa aplikasi tunnel lain.
  */
 public final class VpsProfile {
 
@@ -52,6 +47,17 @@ public final class VpsProfile {
     public String hostHeader = "";
     public String sni = "";
     public String flow = "";
+    public String publicKey = "";   // REALITY pbk
+    public String shortId = "";     // REALITY sid
+    public String spiderX = "";     // REALITY spx
+    public String fingerprint = ""; // fp (tls/reality)
+    public String alpn = "";
+    public String encryption = "";  // vless encryption
+    public String cipher = "";      // vmess scy
+    public int alterId = 0;         // vmess aid
+    public String headerType = "";  // tcp header type (http)
+    public String mode = "";        // xhttp mode
+    public boolean allowInsecure = false;
     public String link = "";          // tautan asli (rahasia, terenkripsi saat disimpan)
 
     public String summary() {
@@ -102,6 +108,16 @@ public final class VpsProfile {
         p.hostHeader = decode(q.get("host"));
         p.sni = decode(first(q, "sni", "peer"));
         p.flow = decode(q.get("flow"));
+        p.publicKey = decode(q.get("pbk"));
+        p.shortId = decode(q.get("sid"));
+        p.spiderX = decode(q.get("spx"));
+        p.fingerprint = decode(q.get("fp"));
+        p.alpn = decode(q.get("alpn"));
+        p.encryption = decode(q.get("encryption"));
+        p.headerType = decode(q.get("headertype"));
+        p.mode = decode(q.get("mode"));
+        p.allowInsecure = "1".equals(q.get("allowinsecure"))
+                || "true".equalsIgnoreCase(decode(q.get("allowinsecure")));
         p.name = decode(uri.getFragment());
         validate(p);
         if (p.name.isEmpty()) p.name = "VLESS " + p.host;
@@ -130,6 +146,14 @@ public final class VpsProfile {
             p.path = decode(first(q, "path", "servicename"));
             p.hostHeader = decode(q.get("host"));
             p.sni = decode(first(q, "sni", "peer"));
+            p.fingerprint = decode(q.get("fp"));
+            p.alpn = decode(q.get("alpn"));
+            p.cipher = decode(q.get("scy"));
+            p.headerType = decode(q.get("headertype"));
+            p.mode = decode(q.get("mode"));
+            p.allowInsecure = "1".equals(q.get("allowinsecure"));
+            try { p.alterId = Integer.parseInt(decode(q.get("aid"))); }
+            catch (Exception ignored) { }
             p.name = decode(uri.getFragment());
         } else {
             // Format klasik: vmess:// + base64 JSON.
@@ -165,6 +189,12 @@ public final class VpsProfile {
             p.hostHeader = o.optString("host", "").trim();
             p.sni = o.optString("sni", "").trim();
             if (p.sni.isEmpty() && "tls".equals(p.security)) p.sni = p.hostHeader;
+            p.alterId = o.optInt("aid", 0);
+            p.cipher = o.optString("scy", "").trim();
+            p.headerType = o.optString("type", "").trim().toLowerCase();
+            p.fingerprint = o.optString("fp", "").trim();
+            p.alpn = o.optString("alpn", "").trim();
+            p.allowInsecure = o.optBoolean("allowInsecure", false);
         }
         validate(p);
         if (p.name.isEmpty()) p.name = "VMess " + p.host;
@@ -181,6 +211,10 @@ public final class VpsProfile {
             UUID.fromString(p.uuid);
         } catch (Exception e) {
             throw new Exception("UUID di tautan tidak berbentuk UUID yang valid.");
+        }
+        if ("reality".equals(p.security) && p.publicKey.isEmpty()) {
+            throw new Exception("Tautan REALITY tanpa public key (pbk). "
+                    + "Minta tautan lengkap dari penyedia.");
         }
         if ("vless".equals(p.protocol) && "none".equals(p.security)
                 && "tcp".equals(p.transport)) {
@@ -301,6 +335,17 @@ public final class VpsProfile {
                     p.sni = o.optString("sni", "");
                     p.flow = o.optString("flow", "");
                     p.link = o.optString("link", "");
+                    p.publicKey = o.optString("publicKey", "");
+                    p.shortId = o.optString("shortId", "");
+                    p.spiderX = o.optString("spiderX", "");
+                    p.fingerprint = o.optString("fingerprint", "");
+                    p.alpn = o.optString("alpn", "");
+                    p.encryption = o.optString("encryption", "");
+                    p.cipher = o.optString("cipher", "");
+                    p.alterId = o.optInt("alterId", 0);
+                    p.headerType = o.optString("headerType", "");
+                    p.mode = o.optString("mode", "");
+                    p.allowInsecure = o.optBoolean("allowInsecure", false);
                     data.profiles.add(p);
                 }
             }
@@ -330,6 +375,17 @@ public final class VpsProfile {
             o.put("sni", p.sni);
             o.put("flow", p.flow);
             o.put("link", p.link);
+            o.put("publicKey", p.publicKey);
+            o.put("shortId", p.shortId);
+            o.put("spiderX", p.spiderX);
+            o.put("fingerprint", p.fingerprint);
+            o.put("alpn", p.alpn);
+            o.put("encryption", p.encryption);
+            o.put("cipher", p.cipher);
+            o.put("alterId", p.alterId);
+            o.put("headerType", p.headerType);
+            o.put("mode", p.mode);
+            o.put("allowInsecure", p.allowInsecure);
             arr.put(o);
         }
         root.put("profiles", arr);
