@@ -632,6 +632,43 @@ public final class Ui {
         }
         if (photoRow.getChildCount() > 0) box.addView(photoRow, topMargin(ctx, 8));
 
+        // VPS per slot (1.3.0): bersama / tanpa / profil khusus.
+        TextView vpsLabel = text(ctx, "VPS slot ini", 13, th.textMuted, true);
+        box.addView(vpsLabel, topMargin(ctx, 16));
+        final String[] chosenVps = {Store.slotVpsAssignment(ctx, slot)};
+        LinearLayout vpsBox = new LinearLayout(ctx);
+        vpsBox.setOrientation(LinearLayout.VERTICAL);
+        java.util.List<String[]> vpsOptions = new java.util.ArrayList<>();
+        vpsOptions.add(new String[]{"", "Ikut tunnel bersama"});
+        vpsOptions.add(new String[]{"none", "Tanpa tunnel"});
+        try {
+            for (VpsProfile p : VpsProfile.load(ctx).profiles) {
+                vpsOptions.add(new String[]{p.id, "Profil: " + p.name});
+            }
+        } catch (Exception ignored) { }
+        Button[] vpsBtns = new Button[vpsOptions.size()];
+        for (int i = 0; i < vpsOptions.size(); i++) {
+            final String val = vpsOptions.get(i)[0];
+            Button b = pillButton(ctx, vpsOptions.get(i)[1], th.sagePale, th.text);
+            b.setTextSize(12);
+            b.setOnClickListener(v -> {
+                chosenVps[0] = val;
+                refreshVpsButtons(th, vpsBtns, vpsOptions, chosenVps[0]);
+            });
+            vpsBtns[i] = b;
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 40));
+            if (i > 0) vlp.topMargin = dp(ctx, 6);
+            vpsBox.addView(b, vlp);
+        }
+        refreshVpsButtons(th, vpsBtns, vpsOptions, chosenVps[0]);
+        box.addView(vpsBox, topMargin(ctx, 6));
+        box.addView(text(ctx,
+                "Profil khusus berjalan sebagai tunnel sendiri (IP berbeda, "
+                        + "maks. " + VpsTunnel.MAX_INSTANCES + " bersamaan) dan "
+                        + "dihubungkan otomatis saat disimpan.",
+                11, th.textMuted, false), topMargin(ctx, 6));
+
         // Hapus / reset profil slot ini (semua platform).
         TextView resetLabel = text(ctx, "Hapus profil", 13, dangerColor(th), true);
         box.addView(resetLabel, topMargin(ctx, 20));
@@ -678,6 +715,11 @@ public final class Ui {
                     }
                     Store.setSlotToken(ctx, slot,
                             tokenInput.getText().toString(), pct);
+                    Store.setSlotVpsAssignment(ctx, slot, chosenVps[0]);
+                    if (!chosenVps[0].isEmpty() && !"none".equals(chosenVps[0])
+                            && !VpsTunnel.isProfileActive(ctx, chosenVps[0])) {
+                        VpsTunnelService.connectProfile(ctx, chosenVps[0]);
+                    }
                     if (afterSave != null) afterSave.run();
                 })
                 .create();
@@ -691,6 +733,16 @@ public final class Ui {
         // Kolom nama langsung fokus, teks terpilih, keyboard muncul.
         nameInput.requestFocus();
         nameInput.selectAll();
+    }
+
+    private static void refreshVpsButtons(Store.Theme th, Button[] btns,
+            java.util.List<String[]> options, String chosen) {
+        for (int i = 0; i < btns.length; i++) {
+            boolean sel = options.get(i)[0].equals(chosen);
+            btns[i].setBackground(sel ? rounded(th.primary, 999, btns[i].getContext())
+                    : roundedStroke(th.sagePale, th.cardStroke, 1, 999, btns[i].getContext()));
+            btns[i].setTextColor(sel ? th.onPrimary : th.text);
+        }
     }
 
     private static void refreshPlatformButtons(Store.Theme th, Button[] btns, int chosen) {

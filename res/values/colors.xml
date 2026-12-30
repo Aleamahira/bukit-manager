@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ivory">#F7F4EC</color>
+    <color name="ivory">#FFFFFF</color>
     <color name="emerald">#0E4D3A</color>
     <color name="sage">#A8BFA5</color>
     <color name="sage_pucat">#E6EDDE</color>
-    <color name="ic_launcher_background">#F7F4EC</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
 </resources>

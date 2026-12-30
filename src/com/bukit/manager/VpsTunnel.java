@@ -48,7 +48,16 @@ public final class VpsTunnel {
     public static final String ACTION_TUNNEL_STATE =
             "com.bukit.manager.TUNNEL_STATE";
 
-    private static CoreController controller;
+    /** Instance core per profil (1.3.0): id profil -> controller/port.
+     *  Bukit tiap slot proses sendiri, jadi proxy per slot benar-benar
+     *  bersamaan (muse-switcher satu proses: proxy berganti saat pindah
+     *  akun). Batas wajar agar RAM/baterai tidak habis. */
+    public static final int MAX_INSTANCES = 4;
+    private static final java.util.Map<String, CoreController> controllers =
+            new java.util.HashMap<>();
+    private static final java.util.Map<String, Integer> ports =
+            new java.util.HashMap<>();
+    private static String sharedProfileId = "";
     private static boolean coreEnvReady = false;
 
     private VpsTunnel() {
@@ -73,6 +82,9 @@ public final class VpsTunnel {
         public long updatedAt = 0;
         /** Terakhir core terbukti hidup (heartbeat service / tes IP). */
         public long heartbeatAt = 0;
+        /** Keadaan per profil: id -> {phase,port,exitIp,heartbeatAt,
+         *  profileName,lastError,museDiag,latencyMs}. */
+        public JSONObject profiles = new JSONObject();
     }
 
     private static File stateFile(Context ctx) {
@@ -106,6 +118,8 @@ public final class VpsTunnel {
             s.attemptsLog = o.optString("attemptsLog", "");
             s.updatedAt = o.optLong("updatedAt", 0);
             s.heartbeatAt = o.optLong("heartbeatAt", s.updatedAt);
+            JSONObject profs = o.optJSONObject("profiles");
+            if (profs != null) s.profiles = profs;
         } catch (Exception ignored) {
         }
         return s;
@@ -134,6 +148,7 @@ public final class VpsTunnel {
             o.put("attemptsLog", s.attemptsLog);
             o.put("updatedAt", System.currentTimeMillis());
             o.put("heartbeatAt", s.heartbeatAt);
+            o.put("profiles", s.profiles == null ? new JSONObject() : s.profiles);
             try (FileOutputStream out = new FileOutputStream(stateFile(ctx))) {
                 out.write(o.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -150,9 +165,12 @@ public final class VpsTunnel {
 
     /** Port proxy lokal benar-benar menerima koneksi? */
     public static boolean proxyPortOpen() {
+        return proxyPortOpen(XrayConfig.HTTP_PORT);
+    }
+
+    public static boolean proxyPortOpen(int port) {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1",
-                    XrayConfig.HTTP_PORT), 800);
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 800);
             return true;
         } catch (Exception e) {
             return false;
@@ -178,6 +196,45 @@ public final class VpsTunnel {
         State s = readState(ctx);
         return "connecting".equals(s.phase)
                 && System.currentTimeMillis() - s.updatedAt < 120000;
+    }
+
+    public static boolean isProfileActive(Context ctx, String profileId) {
+        if (profileId == null || profileId.isEmpty()) return isActive(ctx);
+        State s = readState(ctx);
+        if (profileId.equals(s.profileId) && isActive(ctx)) return true;
+        JSONObject e = s.profiles.optJSONObject(profileId);
+        return e != null && "connected".equals(e.optString("phase"))
+                && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 45000;
+    }
+
+    public static JSONObject profileState(Context ctx, String profileId) {
+        return readState(ctx).profiles.optJSONObject(profileId);
+    }
+
+    public static int connectedInstanceCount(Context ctx) {
+        State s = readState(ctx);
+        int n = 0;
+        java.util.Iterator<String> it = s.profiles.keys();
+        while (it.hasNext()) {
+            JSONObject e = s.profiles.optJSONObject(it.next());
+            if (e != null && "connected".equals(e.optString("phase"))
+                    && System.currentTimeMillis() - e.optLong("heartbeatAt", 0) < 45000) n++;
+        }
+        return n;
+    }
+
+    /** Port proxy untuk slot ini, 0 = tanpa proxy. Menghormati
+     *  penetapan per slot; proxy hanya bila profilnya terbukti aktif. */
+    public static int slotProxyPort(Context ctx, int slot) {
+        if (slot <= 0) return isActive(ctx) ? XrayConfig.HTTP_PORT : 0;
+        String a = Store.slotVpsAssignment(ctx, slot);
+        if ("none".equals(a)) return 0;
+        if (a.isEmpty()) return isActive(ctx) ? XrayConfig.HTTP_PORT : 0;
+        if (!isProfileActive(ctx, a)) return 0;
+        State s = readState(ctx);
+        if (a.equals(s.profileId) && isActive(ctx)) return XrayConfig.HTTP_PORT;
+        JSONObject e = s.profiles.optJSONObject(a);
+        return e == null ? 0 : e.optInt("port", 0);
     }
 
     /** Penanda kegagalan khusus: server jalan tapi Muse menolak/gagal. */
@@ -225,6 +282,7 @@ public final class VpsTunnel {
         State s = new State();
         s.museDiag = prev.museDiag;
         s.attemptsLog = prev.attemptsLog;
+        s.profiles = prev.profiles;
         s.running = false;
         s.phase = "error";
         s.profileName = profileName == null ? "" : profileName;
@@ -252,123 +310,256 @@ public final class VpsTunnel {
         }
     }
 
-    /**
-     * Nyalakan core dengan profil ini, lalu buktikan dengan tes IP
-     * keluar lewat proxy lokal. Bila tes gagal, core dimatikan dan
-     * exception dilempar dengan pesan jujur. Panggil dari thread latar.
-     */
+    /** Hubungkan sebagai tunnel bersama (semua slot ikut). */
     public static synchronized State connect(Context ctx, VpsProfile profile)
             throws Exception {
-        State connecting = new State();
-        connecting.phase = "connecting";
-        connecting.profileId = profile.id;
-        connecting.profileName = profile.name;
-        writeState(ctx, connecting);
+        return connectInternal(ctx, profile, true);
+    }
+
+    /** Hubungkan profil ini sebagai instance sendiri untuk slot yang
+     *  menetapkannya (port lokal berbeda, IP sendiri). */
+    public static synchronized State connectProfile(Context ctx, VpsProfile profile)
+            throws Exception {
+        return connectInternal(ctx, profile, false);
+    }
+
+    private static synchronized State connectInternal(Context ctx,
+            VpsProfile profile, boolean shared) throws Exception {
+        if (shared) {
+            State connecting = readState(ctx);
+            connecting.phase = "connecting";
+            connecting.running = false;
+            connecting.profileId = profile.id;
+            connecting.profileName = profile.name;
+            writeState(ctx, connecting);
+        }
         try {
-            return connectLocked(ctx, profile);
+            return connectLocked(ctx, profile, shared);
         } catch (Exception e) {
-            stopCoreLocked();
-            writeError(ctx, profile.name, e.getMessage());
+            stopProfileLocked(profile.id);
+            if (shared) {
+                writeError(ctx, profile.name, e.getMessage());
+            } else {
+                writeProfileEntry(ctx, profile, "error", 0, "",
+                        e.getMessage(), readState(ctx).museDiag, -1);
+            }
             throw e;
         }
     }
 
-    private static State connectLocked(Context ctx, VpsProfile profile)
-            throws Exception {
-        stopCoreLocked();
+    private static int allocatePortLocked(String profileId, boolean shared) {
+        if (shared) return XrayConfig.HTTP_PORT;
+        Integer existing = ports.get(profileId);
+        if (existing != null) return existing;
+        for (int p = 18100; p < 18100 + MAX_INSTANCES * 2; p += 2) {
+            if (!ports.containsValue(p)) return p;
+        }
+        return 0;
+    }
+
+    private static void writeProfileEntry(Context ctx, VpsProfile profile,
+            String phase, int port, String exitIp, String error,
+            String museDiag, long latencyMs) {
+        State s = readState(ctx);
+        try {
+            JSONObject e = new JSONObject();
+            e.put("phase", phase);
+            e.put("port", port);
+            e.put("exitIp", exitIp == null ? "" : exitIp);
+            e.put("profileName", profile.name);
+            e.put("lastError", error == null ? "" : error);
+            e.put("museDiag", museDiag == null ? "" : museDiag);
+            e.put("latencyMs", latencyMs);
+            e.put("heartbeatAt", "connected".equals(phase)
+                    ? System.currentTimeMillis() : 0);
+            s.profiles.put(profile.id, e);
+        } catch (Exception ignored) {
+        }
+        writeState(ctx, s);
+    }
+
+    private static State connectLocked(Context ctx, VpsProfile profile,
+            boolean shared) throws Exception {
+        // Sudah jalan untuk profil ini: pakai lagi.
+        CoreController existing = controllers.get(profile.id);
+        if (existing != null && existing.getIsRunning()
+                && ports.containsKey(profile.id)
+                && proxyPortOpen(ports.get(profile.id))) {
+            if (shared) sharedProfileId = profile.id;
+            State cur = readState(ctx);
+            if (shared && !profile.id.equals(cur.profileId)) {
+                cur.running = true; cur.phase = "connected";
+                cur.profileId = profile.id; cur.profileName = profile.name;
+                JSONObject e = cur.profiles.optJSONObject(profile.id);
+                cur.exitIp = e == null ? cur.exitIp : e.optString("exitIp", cur.exitIp);
+                cur.heartbeatAt = System.currentTimeMillis();
+                writeState(ctx, cur);
+            }
+            return readState(ctx);
+        }
+        if (!controllers.containsKey(profile.id)
+                && controllers.size() >= MAX_INSTANCES) {
+            throw new Exception("Batas " + MAX_INSTANCES
+                    + " tunnel bersamaan tercapai. Putuskan profil lain "
+                    + "dulu di tab VPS.");
+        }
+        if (shared && !sharedProfileId.isEmpty()
+                && !sharedProfileId.equals(profile.id)) {
+            stopProfileLocked(sharedProfileId);
+        }
+        stopProfileLocked(profile.id);
         ensureCoreEnv(ctx);
-        String config = XrayConfig.build(profile);
-        controller = Libv2ray.newCoreController(new CoreCallbackHandler() {
+        int port = allocatePortLocked(profile.id, shared);
+        if (port == 0) throw new Exception("Tidak ada port lokal bebas untuk profil ini.");
+        String config = XrayConfig.build(profile, port, port + 1);
+        CoreController controller = Libv2ray.newCoreController(new CoreCallbackHandler() {
             @Override public long startup() { return 0; }
             @Override public long shutdown() { return 0; }
-            @Override public long onEmitStatus(long code, String message) {
-                return 0;
-            }
+            @Override public long onEmitStatus(long code, String message) { return 0; }
         });
         try {
             controller.startLoop(config, -1);
         } catch (Throwable t) {
-            stopCoreLocked();
             throw new Exception("Core Xray gagal start: " + rootMessage(t));
         }
-        // Tunggu inbound lokal siap (maks ±5 detik).
+        controllers.put(profile.id, controller);
+        ports.put(profile.id, port);
+        if (shared) sharedProfileId = profile.id;
         boolean open = false;
         for (int i = 0; i < 25 && !open; i++) {
-            open = proxyPortOpen();
+            open = proxyPortOpen(port);
             if (!open) Thread.sleep(200);
         }
         if (!open) {
-            stopCoreLocked();
             throw new Exception("Proxy lokal core tidak terbuka di 127.0.0.1:"
-                    + XrayConfig.HTTP_PORT + ". Coba hubungkan lagi.");
+                    + port + ". Coba hubungkan lagi.");
         }
-        String exit = fetchExitIpViaProxy();
+        long t0 = System.currentTimeMillis();
+        String exit = fetchExitIpViaProxy(port);
+        long latency = System.currentTimeMillis() - t0;
         if (exit != null) {
-            // IP keluar saja belum cukup: server gratis bisa saja
-            // memblokir/ditolak Muse ("Ada masalah"). Buktikan
-            // https://muse.ai benar-benar terjangkau lewat tunnel
-            // sebelum menyatakan terhubung.
-            MuseTest museTest = testMuseDeepViaProxy();
-            State diagState = readState(ctx);
-            diagState.museDiag = museTest.detail;
-            writeStateQuiet(ctx, diagState);
-            String muse = museTest.failure;
-            if (muse != null) {
-                stopCoreLocked();
+            MuseTest museTest = testMuseDeepViaProxy(port);
+            if (shared) {
+                State diagState = readState(ctx);
+                diagState.museDiag = museTest.detail;
+                writeStateQuiet(ctx, diagState);
+            }
+            if (museTest.failure != null) {
+                writeProfileEntry(ctx, profile, "error", port, exit,
+                        museTest.failure, museTest.detail, latency);
                 throw new Exception(MUSE_FAIL_PREFIX + "Server "
                         + profile.host + " terhubung (IP keluar " + exit
                         + "), tetapi Muse tidak terjangkau lewat server "
-                        + "ini (" + muse + "). Server config gratis ini "
+                        + "ini (" + museTest.failure + "). Server config gratis ini "
                         + "kemungkinan ditolak Muse; mencoba config "
                         + "lain lintas negara (Reshuffle otomatis).");
             }
+            writeProfileEntry(ctx, profile, "connected", port, exit, "",
+                    museTest.detail, latency);
         }
         if (exit == null) {
-            stopCoreLocked();
             throw new Exception("Core jalan, tetapi tes IP keluar lewat "
                     + "server " + profile.host + ":" + profile.port
                     + " gagal. Config mungkin mati/ditolak server; "
                     + "ambil config lain (ping terkecil) lalu coba lagi.");
         }
-        State s = new State();
-        s.running = true;
-        s.phase = "connected";
-        s.profileId = profile.id;
-        s.profileName = profile.name;
-        s.exitIp = exit;
-        s.museDiag = readState(ctx).museDiag;
-        s.attemptsLog = readState(ctx).attemptsLog;
-        s.heartbeatAt = System.currentTimeMillis();
-        writeState(ctx, s);
+        State s = readState(ctx);
+        if (shared) {
+            s.running = true;
+            s.phase = "connected";
+            s.profileId = profile.id;
+            s.profileName = profile.name;
+            s.exitIp = exit;
+            s.heartbeatAt = System.currentTimeMillis();
+            writeState(ctx, s);
+        }
         applyWebViewProxy(ctx);
-        return s;
+        return readState(ctx);
     }
 
+    /** Putuskan semua tunnel (bersama + per slot). */
     public static synchronized void disconnect(Context ctx) {
-        stopCoreLocked();
-        State s = new State();
+        for (String id : new java.util.ArrayList<>(controllers.keySet())) {
+            stopProfileLocked(id);
+        }
+        sharedProfileId = "";
+        State s = readState(ctx);
         s.running = false;
         s.phase = "idle";
+        s.profiles = new JSONObject();
         writeState(ctx, s);
         applyWebViewProxy(ctx);
     }
 
-    private static void stopCoreLocked() {
-        if (controller != null) {
-            try {
-                controller.stopLoop();
-            } catch (Throwable ignored) {
-            }
-            controller = null;
+    public static synchronized void disconnectProfile(Context ctx, String profileId) {
+        stopProfileLocked(profileId);
+        State s = readState(ctx);
+        s.profiles.remove(profileId);
+        if (profileId.equals(s.profileId)) {
+            s.running = false; s.phase = "idle"; sharedProfileId = "";
+        }
+        writeState(ctx, s);
+        applyWebViewProxy(ctx);
+    }
+
+    private static void stopProfileLocked(String profileId) {
+        CoreController c = controllers.remove(profileId);
+        ports.remove(profileId);
+        if (c != null) {
+            try { c.stopLoop(); } catch (Throwable ignored) { }
         }
     }
 
     public static synchronized boolean coreRunning() {
-        try {
-            return controller != null && controller.getIsRunning();
-        } catch (Throwable t) {
-            return false;
+        for (CoreController c : controllers.values()) {
+            try { if (c.getIsRunning()) return true; } catch (Throwable ignored) { }
         }
+        return false;
+    }
+
+    /** Segarkan heartbeat semua instance hidup; tandai yang mati.
+     *  Return jumlah instance yang masih hidup. */
+    public static synchronized int heartbeatProfiles(Context ctx) {
+        State s = readState(ctx);
+        int alive = 0;
+        boolean changed = false;
+        for (java.util.Map.Entry<String, CoreController> en
+                : new java.util.HashMap<>(controllers).entrySet()) {
+            boolean ok = false;
+            try {
+                ok = en.getValue().getIsRunning()
+                        && proxyPortOpen(ports.getOrDefault(en.getKey(), 0));
+            } catch (Throwable ignored) { }
+            JSONObject e = s.profiles.optJSONObject(en.getKey());
+            if (ok) {
+                alive++;
+                if (e != null) {
+                    try { e.put("heartbeatAt", System.currentTimeMillis()); }
+                    catch (Exception ignored) { }
+                }
+                if (en.getKey().equals(s.profileId)) {
+                    s.heartbeatAt = System.currentTimeMillis();
+                    s.running = true; s.phase = "connected";
+                }
+            } else {
+                stopProfileLocked(en.getKey());
+                if (e != null) {
+                    try {
+                        e.put("phase", "error");
+                        e.put("lastError", "Tunnel berhenti sendiri (core mati).");
+                    } catch (Exception ignored) { }
+                }
+                if (en.getKey().equals(s.profileId)) {
+                    s.running = false; s.phase = "error";
+                    s.lastError = "Tunnel berhenti sendiri (core mati). "
+                            + "Proxy slot dicabut; hubungkan lagi atau acak config lain.";
+                }
+                changed = true;
+            }
+        }
+        writeStateQuiet(ctx, s);
+        if (changed) writeState(ctx, s);
+        return alive;
     }
 
     private static String rootMessage(Throwable t) {
@@ -401,6 +592,10 @@ public final class VpsTunnel {
      * "tidak tersedia" sampai user refresh manual (laporan 1.2.6).
      */
     public static void applyWebViewProxy(Context ctx, Runnable onDone) {
+        applyWebViewProxy(ctx, 0, onDone);
+    }
+
+    public static void applyWebViewProxy(Context ctx, int slot, Runnable onDone) {
         Runnable done = onDone == null ? () -> { } : onDone;
         try {
             if (!WebViewFeature.isFeatureSupported(
@@ -411,10 +606,10 @@ public final class VpsTunnel {
             // Proxy HANYA dipasang bila tunnel terbukti aktif
             // (terhubung + heartbeat segar). Keadaan lama/mati tidak
             // boleh menunjuk port mati — itu yang membuat slot putih.
-            if (isActive(ctx)) {
+            int proxyPort = slotProxyPort(ctx, slot);
+            if (proxyPort > 0) {
                 ProxyConfig config = new ProxyConfig.Builder()
-                        .addProxyRule("http://127.0.0.1:"
-                                + XrayConfig.HTTP_PORT)
+                        .addProxyRule("http://127.0.0.1:" + proxyPort)
                         .addBypassRule("127.0.0.1")
                         .addBypassRule("localhost")
                         .build();
@@ -505,9 +700,14 @@ public final class VpsTunnel {
 
     private static Probe probeViaProxy(String url, String method,
                                        boolean readBody) {
+        return probeViaProxy(url, method, readBody, XrayConfig.HTTP_PORT);
+    }
+
+    private static Probe probeViaProxy(String url, String method,
+                                       boolean readBody, int port) {
         Probe pr = new Probe();
         Proxy proxy = new Proxy(Proxy.Type.HTTP,
-                new InetSocketAddress("127.0.0.1", XrayConfig.HTTP_PORT));
+                new InetSocketAddress("127.0.0.1", port));
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection(proxy);
@@ -569,8 +769,12 @@ public final class VpsTunnel {
      * yang berarti ditolak/gagal lewat server ini.
      */
     public static MuseTest testMuseDeepViaProxy() {
+        return testMuseDeepViaProxy(XrayConfig.HTTP_PORT);
+    }
+
+    public static MuseTest testMuseDeepViaProxy(int port) {
         StringBuilder detail = new StringBuilder();
-        Probe home = probeViaProxy("https://muse.ai/", "GET", true);
+        Probe home = probeViaProxy("https://muse.ai/", "GET", true, port);
         detail.append("muse.ai/ ").append(probeLabel(home));
         if (home.code < 200 || home.code >= 400) {
             return new MuseTest("halaman Muse " + probeLabel(home),
@@ -582,7 +786,7 @@ public final class VpsTunnel {
                 .matcher(home.body);
         if (m.find()) {
             Probe asset = probeViaProxy("https://muse.ai" + m.group(1),
-                    "GET", false);
+                    "GET", false, port);
             detail.append("; aset ").append(probeLabel(asset));
             if (asset.code < 200 || asset.code >= 400) {
                 return new MuseTest("aset Muse " + probeLabel(asset),
@@ -592,7 +796,7 @@ public final class VpsTunnel {
             detail.append("; aset tidak ditemukan di HTML");
         }
         Probe session = probeViaProxy("https://muse.ai/api/session",
-                "GET", true);
+                "GET", true, port);
         detail.append("; /api/session ").append(probeLabel(session));
         if (session.code == 403) detail.append(probeEvidence(session));
         if (!apiProbeReachable(session)) {
@@ -600,7 +804,7 @@ public final class VpsTunnel {
                     + probeEvidence(session), detail.toString());
         }
         Probe auth = probeViaProxy("https://muse.ai/api/auth/check",
-                "POST", true);
+                "POST", true, port);
         detail.append("; /api/auth/check ").append(probeLabel(auth));
         if (auth.code == 403) {
             detail.append(probeEvidence(auth));
@@ -615,7 +819,7 @@ public final class VpsTunnel {
         // Host websocket chat Muse: harus terjangkau lewat tunnel
         // (respons HTTP apa pun selain 5xx = host menjawab).
         Probe ws = probeViaProxy("https://hatch.metaaivm.com/v1/noise",
-                "GET", false);
+                "GET", false, port);
         detail.append("; hatch.metaaivm.com ").append(probeLabel(ws));
         if (ws.code >= 500 || ws.code < 0) {
             return new MuseTest("websocket Muse " + probeLabel(ws),
@@ -637,8 +841,12 @@ public final class VpsTunnel {
 
     /** IP keluar + kota/negara LEWAT proxy lokal (bukti tunnel jalan). */
     public static String fetchExitIpViaProxy() {
+        return fetchExitIpViaProxy(XrayConfig.HTTP_PORT);
+    }
+
+    public static String fetchExitIpViaProxy(int port) {
         Proxy proxy = new Proxy(Proxy.Type.HTTP,
-                new InetSocketAddress("127.0.0.1", XrayConfig.HTTP_PORT));
+                new InetSocketAddress("127.0.0.1", port));
         return fetchExitIp(proxy);
     }
 

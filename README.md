@@ -12,6 +12,34 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.0
+
+- **VPS per slot** (ide proxy per akun dari
+  [muse-switcher](https://github.com/lucaisgrowing/muse-switcher),
+  MIT — kode ditulis sendiri untuk Bukit): tiap slot bisa ikut tunnel
+  bersama, tanpa tunnel, atau memakai profil VPS-nya sendiri lewat
+  menu ⋮ kartu → "VPS slot ini" / dialog Edit. Profil khusus berjalan
+  sebagai instance Xray sendiri dengan port lokal berbeda, jadi IP-nya
+  berbeda dan berjalan bersamaan (maks. 4 tunnel). Status, IP keluar,
+  latensi tes, dan port tiap profil tampil di tab VPS; penetapan
+  terlihat di kartu akun. Saklar Wajib lewat VPS menghormati penetapan
+  per slot (slot "tanpa tunnel" bebas, slot profil khusus ditahan
+  sampai profilnya terhubung). Tambahkan/Reshuffle Serendib tetap ada.
+  Catatan: muse-switcher Android satu proses sehingga proxy-nya
+  berganti saat pindah akun; Bukit tiap slot proses sendiri, jadi
+  proxy per slot benar-benar bersamaan.
+- **Sinkron kuota asli Muse** (pola muse-switcher): saat slot Muse
+  dibuka, hook fetch/XHR di halaman membaca field persen dari respons
+  JSON usage/quota/plan yang halaman itu sendiri minta, plus cache
+  kuota localStorage sesi slot. Angka asli tampil sebagai "Kuota Muse
+  sisa N%" di kartu dan chip slot, mendahului isian manual. Bila
+  halaman tidak memuat data kuota, tampil isian manual / persen
+  halaman / perkiraan token seperti sebelumnya, berlabel jelas.
+  Tidak ada angka karangan dan tidak ada permintaan tambahan ke server.
+- **Ikon aplikasi logo Muse**: M biru satu goresan di latar putih
+  (legacy + adaptive), digenerate `make_icons.py`. Nama aplikasi
+  tetap Bukit Manager; logo header dashboard tetap Bukit.
+
 ## Baru di 1.2.9
 
 - **Reshuffle otomatis benar-benar berlanjut** — rantai tidak lagi

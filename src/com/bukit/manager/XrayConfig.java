@@ -17,6 +17,11 @@ public final class XrayConfig {
     }
 
     public static String build(VpsProfile p) throws Exception {
+        return build(p, HTTP_PORT, SOCKS_PORT);
+    }
+
+    /** Instance per profil (1.3.0): port inbound lokal berbeda tiap profil. */
+    public static String build(VpsProfile p, int httpPort, int socksPort) throws Exception {
         JSONObject root = new JSONObject();
         JSONObject log = new JSONObject();
         log.put("loglevel", "warning");
@@ -46,7 +51,7 @@ public final class XrayConfig {
         JSONObject http = new JSONObject();
         http.put("tag", "http-in");
         http.put("listen", "127.0.0.1");
-        http.put("port", HTTP_PORT);
+        http.put("port", httpPort);
         http.put("protocol", "http");
         JSONObject httpSettings = new JSONObject();
         httpSettings.put("allowTransparent", false);
@@ -57,7 +62,7 @@ public final class XrayConfig {
         JSONObject socks = new JSONObject();
         socks.put("tag", "socks-in");
         socks.put("listen", "127.0.0.1");
-        socks.put("port", SOCKS_PORT);
+        socks.put("port", socksPort);
         socks.put("protocol", "socks");
         JSONObject socksSettings = new JSONObject();
         socksSettings.put("auth", "noauth");

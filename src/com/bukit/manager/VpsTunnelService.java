@@ -23,6 +23,10 @@ public class VpsTunnelService extends Service {
             "com.bukit.manager.VPS_CONNECT";
     public static final String ACTION_DISCONNECT =
             "com.bukit.manager.VPS_DISCONNECT";
+    public static final String ACTION_CONNECT_PROFILE =
+            "com.bukit.manager.VPS_CONNECT_PROFILE";
+    public static final String ACTION_DISCONNECT_PROFILE =
+            "com.bukit.manager.VPS_DISCONNECT_PROFILE";
     public static final String EXTRA_PROFILE_ID = "profile_id";
     public static final String EXTRA_ERROR = "error";
 
@@ -43,17 +47,47 @@ public class VpsTunnelService extends Service {
         ctx.startService(intent);
     }
 
+    /** Hubungkan profil sebagai instance sendiri untuk slot tertentu. */
+    public static void connectProfile(Context ctx, String profileId) {
+        Intent intent = new Intent(ctx, VpsTunnelService.class);
+        intent.setAction(ACTION_CONNECT_PROFILE);
+        intent.putExtra(EXTRA_PROFILE_ID, profileId);
+        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent);
+        else ctx.startService(intent);
+    }
+
+    public static void disconnectProfile(Context ctx, String profileId) {
+        Intent intent = new Intent(ctx, VpsTunnelService.class);
+        intent.setAction(ACTION_DISCONNECT_PROFILE);
+        intent.putExtra(EXTRA_PROFILE_ID, profileId);
+        ctx.startService(intent);
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
         if (ACTION_DISCONNECT.equals(action)) {
             new Thread(() -> {
                 VpsTunnel.disconnect(this);
+                heartbeatOn = false;
                 stopForeground(true);
                 stopSelf();
             }).start();
             return START_NOT_STICKY;
         }
+        if (ACTION_DISCONNECT_PROFILE.equals(action)) {
+            String pid = intent.getStringExtra(EXTRA_PROFILE_ID);
+            new Thread(() -> {
+                VpsTunnel.disconnectProfile(this, pid == null ? "" : pid);
+                if (!VpsTunnel.coreRunning()) {
+                    heartbeatOn = false;
+                    stopForeground(true);
+                    stopSelf();
+                }
+            }).start();
+            return START_NOT_STICKY;
+        }
+        boolean profileOnly = ACTION_CONNECT_PROFILE.equals(action);
         startForegroundWith("Menghubungkan tunnel VPS…");
         String profileId = intent == null ? ""
                 : intent.getStringExtra(EXTRA_PROFILE_ID);
@@ -82,9 +116,11 @@ public class VpsTunnelService extends Service {
                 java.util.List<VpsProfile> attempts =
                         new java.util.ArrayList<>();
                 attempts.add(target);
-                for (VpsProfile p : data.profiles) {
-                    if (!p.id.equals(target.id) && attempts.size() < 6) {
-                        attempts.add(p);
+                if (!profileOnly) {
+                    for (VpsProfile p : data.profiles) {
+                        if (!p.id.equals(target.id) && attempts.size() < 6) {
+                            attempts.add(p);
+                        }
                     }
                 }
                 VpsTunnel.State s = null;
@@ -100,7 +136,8 @@ public class VpsTunnelService extends Service {
                             + (i + 1) + "/" + attempts.size() + "): "
                             + attempt.name);
                     try {
-                        s = VpsTunnel.connect(this, attempt);
+                        s = profileOnly ? VpsTunnel.connectProfile(this, attempt)
+                                : VpsTunnel.connect(this, attempt);
                         VpsTunnel.appendAttemptLog(this,
                                 "\u2713 " + attempt.name + " lolos uji Muse ("
                                         + VpsTunnel.readState(this).museDiag
@@ -135,17 +172,22 @@ public class VpsTunnelService extends Service {
                             ? new Exception("Gagal menghubungkan tunnel.")
                             : lastFailure;
                 }
-                startForegroundWith("Terhubung: " + s.profileName
-                        + " • IP " + s.exitIp);
+                startForegroundWith("Terhubung: "
+                        + VpsTunnel.connectedInstanceCount(this)
+                        + " tunnel aktif (maks. " + VpsTunnel.MAX_INSTANCES + ")");
                 startHeartbeat();
             } catch (Exception e) {
-                VpsTunnel.writeError(this, "", e.getMessage());
+                if (!profileOnly) VpsTunnel.writeError(this, "", e.getMessage());
                 Intent err = new Intent(VpsTunnel.ACTION_TUNNEL_STATE);
                 err.setPackage(getPackageName());
                 err.putExtra(EXTRA_ERROR, e.getMessage());
                 sendBroadcast(err);
-                stopForeground(true);
-                stopSelf();
+                if (!VpsTunnel.coreRunning()) {
+                    stopForeground(true);
+                    stopSelf();
+                } else {
+                    startHeartbeat();
+                }
             }
         }).start();
         return START_STICKY;
@@ -206,20 +248,9 @@ public class VpsTunnelService extends Service {
                     break;
                 }
                 if (!heartbeatOn) break;
-                if (VpsTunnel.coreRunning()
-                        && VpsTunnel.proxyPortOpen()) {
-                    VpsTunnel.State s = VpsTunnel.readState(this);
-                    if (s.running) {
-                        s.heartbeatAt = System.currentTimeMillis();
-                        VpsTunnel.writeStateQuiet(this, s);
-                    }
-                } else if (VpsTunnel.readState(this).running) {
+                int alive = VpsTunnel.heartbeatProfiles(this);
+                if (alive == 0 && !VpsTunnel.coreRunning()) {
                     heartbeatOn = false;
-                    VpsTunnel.writeError(this,
-                            VpsTunnel.readState(this).profileName,
-                            "Tunnel berhenti sendiri (core mati). "
-                                    + "Proxy slot dicabut; hubungkan lagi "
-                                    + "atau acak config lain.");
                     stopForeground(true);
                     stopSelf();
                     break;

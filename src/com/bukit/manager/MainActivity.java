@@ -614,6 +614,7 @@ public class MainActivity extends Activity {
         items.add(fav ? "\u2606  Hapus dari favorit" : "\u2605  Tandai favorit");
         actions.add("fav");
         items.add("Ganti platform\u2026"); actions.add("platform");
+        items.add("VPS slot ini\u2026"); actions.add("vps");
         items.add("Pilih foto dari galeri"); actions.add("photo");
         if (Store.hasAvatar(this, slot)) {
             items.add("Hapus foto profil"); actions.add("delphoto");
@@ -636,6 +637,7 @@ public class MainActivity extends Activity {
                             showTab(tab);
                             break;
                         case "platform": showPlatformPicker(slot); break;
+                        case "vps": showSlotVpsPicker(slot); break;
                         case "photo": startPhotoPicker(slot); break;
                         case "delphoto":
                             Store.deleteAvatar(this, slot);
@@ -646,6 +648,46 @@ public class MainActivity extends Activity {
                             break;
                     }
                 });
+    }
+
+    /** Penetapan VPS per slot (1.3.0): bersama / tanpa / profil khusus. */
+    private void showSlotVpsPicker(int slot) {
+        String current = Store.slotVpsAssignment(this, slot);
+        VpsProfile.StoreData data = VpsProfile.load(this);
+        List<String> items = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        items.add("Ikut tunnel bersama" + (current.isEmpty() ? "  \u2713" : ""));
+        values.add("");
+        items.add("Tanpa tunnel" + ("none".equals(current) ? "  \u2713" : ""));
+        values.add("none");
+        for (VpsProfile p : data.profiles) {
+            boolean on = VpsTunnel.isProfileActive(this, p.id);
+            items.add((on ? "\u25CF " : "\u25CB ") + p.name
+                    + (p.id.equals(current) ? "  \u2713" : ""));
+            values.add(p.id);
+        }
+        if (data.profiles.isEmpty()) {
+            items.add("(belum ada profil \u2014 tambah di tab VPS)");
+            values.add("__none__");
+        }
+        Ui.showThemedMenu(this, "VPS slot " + slot, null, items, null, which -> {
+            String v = values.get(which);
+            if ("__none__".equals(v)) { showTab(2); return; }
+            Store.setSlotVpsAssignment(this, slot, v);
+            if (!v.isEmpty() && !"none".equals(v)
+                    && !VpsTunnel.isProfileActive(this, v)) {
+                Toast.makeText(this, "Menghubungkan profil untuk slot "
+                        + slot + "\u2026 menguji IP + Muse.",
+                        Toast.LENGTH_LONG).show();
+                VpsTunnelService.connectProfile(this, v);
+            } else {
+                Toast.makeText(this, v.isEmpty()
+                        ? "Slot " + slot + " ikut tunnel bersama."
+                        : "Slot " + slot + " tanpa tunnel.",
+                        Toast.LENGTH_SHORT).show();
+            }
+            showTab(tab);
+        });
     }
 
     private void showPlatformPicker(int slot) {
@@ -690,6 +732,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private java.util.Map<String, String> loadVpsNames() {
+        java.util.Map<String, String> m = new java.util.HashMap<>();
+        try {
+            for (VpsProfile p : VpsProfile.load(this).profiles) m.put(p.id, p.name);
+        } catch (Exception ignored) { }
+        return m;
+    }
+
     /** Adapter grid 2 kolom kartu akun platform terpilih. */
     private class SlotAdapter extends BaseAdapter {
         private final String[] names = Store.allNames(MainActivity.this);
@@ -697,11 +747,14 @@ public class MainActivity extends Activity {
         private final long[] last = Store.allLastOpened(MainActivity.this);
         private final boolean[] favs = Store.allFavorites(MainActivity.this);
         private final String[] groups = Store.allGroups(MainActivity.this);
+        private final String[] vpsAssign = Store.allSlotVpsAssignments(MainActivity.this);
+        private final java.util.Map<String, String> vpsNames = loadVpsNames();
         private final int[] groupColors = Store.allGroupColorIndexes(MainActivity.this);
         private final int[] platforms = Store.allPlatforms(MainActivity.this);
         private final String[] tokens = Store.allTokens(MainActivity.this);
         private final int[] tokenPcts = Store.allTokenPercents(MainActivity.this);
         private final int[] usagePcts = Store.allUsagePercents(MainActivity.this);
+        private final String[] usageSources = Store.allUsageSources(MainActivity.this);
         private final boolean[] usageRemaining =
                 Store.allUsageRemaining(MainActivity.this);
         private final Bitmap[] avatarCache = new Bitmap[Store.SLOT_COUNT + 1];
@@ -847,6 +900,12 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(MainActivity.this, 5));
                 barLp.topMargin = Ui.dp(MainActivity.this, 4);
                 card.addView(bar, barLp);
+                h.vps = Ui.text(MainActivity.this, "", 11, theme.textMuted, false);
+                LinearLayout.LayoutParams vpsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                vpsLp.topMargin = Ui.dp(MainActivity.this, 4);
+                card.addView(h.vps, vpsLp);
 
                 card.setTag(h);
                 convertView = card;
@@ -901,7 +960,11 @@ public class MainActivity extends Activity {
             int pagePct = usagePcts[slot];
             // Sinkron dengan chip token di dalam slot: manual didahulukan,
             // lalu persen yang tampil di halaman platform (berlabel).
-            if (pct >= 0) {
+            if (pagePct >= 0 && usageRemaining[slot]
+                    && "sesi".equals(usageSources[slot])) {
+                h.token.setText("Kuota Muse sisa " + pagePct + "%");
+                pct = pagePct;
+            } else if (pct >= 0) {
                 h.token.setText("Sisa token " + pct + "%"
                         + (token == null || token.isEmpty() ? "" : " \u2022 " + token));
             } else if (token != null && !token.isEmpty()) {
@@ -915,6 +978,19 @@ public class MainActivity extends Activity {
             } else {
                 h.token.setText("Sisa token \u2014");
             }
+            String va = vpsAssign[slot];
+            if (va == null || va.isEmpty()) {
+                h.vps.setVisibility(View.GONE);
+            } else if ("none".equals(va)) {
+                h.vps.setVisibility(View.VISIBLE);
+                h.vps.setText("\u25CB Tanpa tunnel");
+            } else {
+                h.vps.setVisibility(View.VISIBLE);
+                boolean on = VpsTunnel.isProfileActive(MainActivity.this, va);
+                h.vps.setText((on ? "\u25CF VPS: " : "\u25CB VPS: ")
+                        + vpsNames.getOrDefault(va, "profil khusus"));
+                h.vps.setTextColor(on ? theme.primary : theme.textMuted);
+            }
             final int fillPct = pct;
             h.tokenBar.post(() -> {
                 int w = h.tokenBar.getWidth();
@@ -927,7 +1003,7 @@ public class MainActivity extends Activity {
         }
 
         private class Holder {
-            TextView avatar, name, status, slotLabel, chip, star, menu, token;
+            TextView avatar, name, status, slotLabel, chip, star, menu, token, vps;
             ImageView avatarPhoto;
             FrameLayout tokenBar;
             View tokenFill;
@@ -1089,8 +1165,11 @@ public class MainActivity extends Activity {
                         + "atau VLESS dari penyedia VPS, simpan terenkripsi di "
                         + "perangkat ini, lalu ketuk Hubungkan \u2014 tunnel "
                         + "berjalan langsung dari dalam Bukit Manager (core "
-                        + "Xray bawaan), tanpa memasang aplikasi lain. Semua "
-                        + "slot memakai IP keluar yang sama selama terhubung."));
+                        + "Xray bawaan), tanpa memasang aplikasi lain. Slot ikut tunnel bersama, "
+                        + "atau tetapkan profil sendiri per slot lewat menu "
+                        + "\u22EE kartu akun \u2192 \u201CVPS slot ini\u201D "
+                        + "(maks. " + VpsTunnel.MAX_INSTANCES
+                        + " tunnel bersamaan, IP berbeda per profil)."));
 
         // --- kartu status koneksi + IP keluar ---
         boolean tunnel = isVpnActive();
@@ -1367,10 +1446,11 @@ public class MainActivity extends Activity {
                         + "tidak perlu memasang v2rayNG/aplikasi tunnel lain. "
                         + "Status \u201Cterhubung\u201D hanya tampil setelah "
                         + "tes IP keluar lewat server berhasil.\n\n"
-                        + "Catatan: satu tunnel aktif berarti semua slot "
-                        + "berbagi IP yang sama. Untuk IP berbeda per akun, "
-                        + "putuskan lalu hubungkan profil/server lain sebelum "
-                        + "membuka slot berikutnya. Tautan VMess/VLESS berisi "
+                        + "Catatan: slot tanpa penetapan khusus ikut tunnel "
+                        + "bersama (satu IP). Slot dengan profil sendiri "
+                        + "memakai instance + port lokalnya sendiri, jadi IP-nya "
+                        + "berbeda dan berjalan bersamaan (maks. "
+                        + VpsTunnel.MAX_INSTANCES + "). Tautan VMess/VLESS berisi "
                         + "UUID rahasia \u2014 jangan bagikan ke orang lain."));
         return scroll;
     }
@@ -1415,6 +1495,21 @@ public class MainActivity extends Activity {
         }
         TextView testResult = Ui.text(this, "", 12, theme.textMuted, false);
         card.addView(testResult, marginTop(6));
+        org.json.JSONObject pst = VpsTunnel.profileState(this, profile.id);
+        if (pst != null && !pst.optString("phase").isEmpty()) {
+            boolean on = VpsTunnel.isProfileActive(this, profile.id);
+            long lat = pst.optLong("latencyMs", -1);
+            card.addView(Ui.text(this,
+                    (on ? "\u25CF Terhubung" : "\u25CB " + pst.optString("phase"))
+                            + (pst.optString("exitIp").isEmpty() ? ""
+                                    : " \u2022 IP " + pst.optString("exitIp"))
+                            + (lat >= 0 ? " \u2022 latensi tes " + lat + " ms" : "")
+                            + (pst.optInt("port", 0) > 0
+                                    ? " \u2022 port lokal " + pst.optInt("port") : "")
+                            + (!on && !pst.optString("lastError").isEmpty()
+                                    ? "\n" + pst.optString("lastError") : ""),
+                    12, on ? theme.primary : theme.textMuted, false), marginTop(4));
+        }
 
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
@@ -1450,8 +1545,7 @@ public class MainActivity extends Activity {
         row1.addView(test, testLp);
         card.addView(row1, marginTop(10));
 
-        boolean connectedHere = isVpnActive()
-                && profile.id.equals(VpsTunnel.readState(this).profileId);
+        boolean connectedHere = VpsTunnel.isProfileActive(this, profile.id);
         Button connect = Ui.pillButton(this,
                 connectedHere ? "\u25A0  Putuskan"
                         : "\u25B6  Hubungkan",
@@ -1459,7 +1553,7 @@ public class MainActivity extends Activity {
                 connectedHere ? Ui.dangerColor(theme) : theme.onPrimary);
         connect.setOnClickListener(v -> {
             if (connectedHere) {
-                VpsTunnelService.disconnect(this);
+                VpsTunnelService.disconnectProfile(this, profile.id);
                 Toast.makeText(this, "Tunnel diputuskan.",
                         Toast.LENGTH_SHORT).show();
                 new android.os.Handler(android.os.Looper.getMainLooper())
@@ -1483,6 +1577,23 @@ public class MainActivity extends Activity {
         });
         card.addView(connect, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46)));
+        if (!connectedHere) {
+            Button connectOwn = Ui.pillButton(this,
+                    "\u25B6  Hubungkan untuk slot tertentu saja",
+                    theme.sagePale, theme.dark ? theme.text : theme.primary);
+            connectOwn.setOnClickListener(v -> {
+                Toast.makeText(this, "Menghubungkan \u201C" + profile.name
+                        + "\u201D sebagai instance sendiri\u2026",
+                        Toast.LENGTH_LONG).show();
+                VpsTunnelService.connectProfile(this, profile.id);
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(() -> showTab(2), 1500);
+            });
+            LinearLayout.LayoutParams ownLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+            ownLp.topMargin = Ui.dp(this, 8);
+            card.addView(connectOwn, ownLp);
+        }
 
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);

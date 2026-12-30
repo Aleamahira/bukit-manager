@@ -79,8 +79,8 @@ public abstract class SlotActivity extends Activity {
     private boolean museErrorHintShown = false;
 
     private String proxySignature() {
-        VpsTunnel.State s = VpsTunnel.readState(this);
-        return s.phase + "|" + s.profileId + "|" + s.exitIp;
+        return Store.slotVpsAssignment(this, slotNumber()) + "|"
+                + VpsTunnel.slotProxyPort(this, slotNumber());
     }
 
     // Tombol menu melayang kecil + panelnya (tidak tampil terus-menerus).
@@ -124,8 +124,8 @@ public abstract class SlotActivity extends Activity {
                 // dicabut. Wajib VPS + tunnel mati = layar tahan,
                 // bukan halaman putih.
                 if (Store.wajibVps(SlotActivity.this)
-                        && !Store.isTunnelActive(SlotActivity.this)) {
-                    VpsTunnel.applyWebViewProxy(SlotActivity.this,
+                        && !Store.isTunnelActiveForSlot(SlotActivity.this, slotNumber())) {
+                    VpsTunnel.applyWebViewProxy(SlotActivity.this, slotNumber(),
                             () -> recreate());
                     return;
                 }
@@ -138,7 +138,7 @@ public abstract class SlotActivity extends Activity {
                 if (signature.equals(lastProxySignature)) return;
                 lastProxySignature = signature;
                 museErrorHintShown = false;
-                VpsTunnel.applyWebViewProxy(SlotActivity.this, () -> {
+                VpsTunnel.applyWebViewProxy(SlotActivity.this, slotNumber(), () -> {
                     if (webView != null) webView.reload();
                 });
             } else if (Store.ACTION_RESET_SLOT.equals(intent.getAction())
@@ -239,7 +239,7 @@ public abstract class SlotActivity extends Activity {
         // Wajib lewat VPS: Muse/akun tidak dibuka lewat jalur
         // biasa. Bila saklar menyala dan tunnel belum aktif, slot
         // ditahan di layar peringatan dan halaman tidak dimuat.
-        if (Store.wajibVps(this) && !Store.isTunnelActive(this)) {
+        if (Store.wajibVps(this) && !Store.isTunnelActiveForSlot(this, slot)) {
             showVpsBlocked(theme);
             return;
         }
@@ -397,7 +397,7 @@ public abstract class SlotActivity extends Activity {
         // Pasang/cabut proxy DULU, muat halaman setelah callback-nya
         // selesai, agar muatan pertama tidak balapan dengan proxy.
         lastProxySignature = proxySignature();
-        VpsTunnel.applyWebViewProxy(this, () -> {
+        VpsTunnel.applyWebViewProxy(this, slot, () -> {
             if (webView == null) return;
             if (resetPending) {
                 // Bersihkan cookie/localStorage/cache slot ini SEBELUM
@@ -669,10 +669,11 @@ public abstract class SlotActivity extends Activity {
                 // Wajib VPS). Bila tunnel hidup, beri tahu user.
                 view.postDelayed(() -> {
                     if (pageLoaded || webView == null) return;
-                    if (!VpsTunnel.isActive(SlotActivity.this)) {
+                    if (VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) == 0
+                            && !"none".equals(Store.slotVpsAssignment(SlotActivity.this, slotNumber()))) {
                         if (Store.wajibVps(SlotActivity.this)) {
                             VpsTunnel.applyWebViewProxy(
-                                    SlotActivity.this, () -> recreate());
+                                    SlotActivity.this, slotNumber(), () -> recreate());
                         } else {
                             Toast.makeText(SlotActivity.this,
                                     "Tunnel tidak aktif, halaman dimuat "
@@ -680,7 +681,7 @@ public abstract class SlotActivity extends Activity {
                                     Toast.LENGTH_LONG).show();
                             lastProxySignature = proxySignature();
                             VpsTunnel.applyWebViewProxy(
-                                    SlotActivity.this, () -> {
+                                    SlotActivity.this, slotNumber(), () -> {
                                         if (webView != null) {
                                             webView.reload();
                                         }
@@ -704,7 +705,7 @@ public abstract class SlotActivity extends Activity {
                     progress.setVisibility(ProgressBar.GONE);
                     Toast.makeText(SlotActivity.this,
                             "Halaman gagal dimuat"
-                                    + (VpsTunnel.isActive(SlotActivity.this)
+                                    + (VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) > 0
                                             ? " lewat server VPS ini. Coba "
                                                     + "Reshuffle config lain "
                                                     + "di tab VPS."
@@ -721,7 +722,7 @@ public abstract class SlotActivity extends Activity {
                 // biasanya berarti server config gratis ditolak Muse:
                 // beri petunjuk sekali, tanpa menutupi kotak chat.
                 if (!museErrorHintShown
-                        && VpsTunnel.isActive(SlotActivity.this)) {
+                        && VpsTunnel.slotProxyPort(SlotActivity.this, slotNumber()) > 0) {
                     view.postDelayed(() -> view.evaluateJavascript(
                             "(function(){return document.body?"
                                     + "document.body.innerText.slice(0,400):'';})()",
@@ -984,7 +985,12 @@ public abstract class SlotActivity extends Activity {
         boolean pageRemaining = Store.usagePercentIsRemaining(this, slot);
         String label;
         int fillPct = -1;
-        if (manualPct >= 0) {
+        boolean realQuota = pagePct >= 0
+                && "sesi".equals(Store.usageSource(this, slot));
+        if (realQuota && pageRemaining) {
+            label = "Kuota Muse sisa " + pagePct + "%";
+            fillPct = pagePct;
+        } else if (manualPct >= 0) {
             label = "Sisa token " + manualPct + "%"
                     + (manualToken.isEmpty() ? "" : " \u2022 " + manualToken);
             fillPct = manualPct;
@@ -1027,10 +1033,56 @@ public abstract class SlotActivity extends Activity {
      * perkiraan token teks percakapan yang termuat. Ringan: hanya membaca
      * innerText area utama, dijalankan berkala 7 detik saat slot tampil.
      */
+
+    /**
+     * Sinkron kuota asli Muse (1.3.0, pola muse-switcher MIT): pasang
+     * hook fetch/XHR di halaman Muse slot ini; respons JSON yang
+     * halamannya sendiri minta ke endpoint usage/quota/plan dibaca
+     * field persennya (percent_used/percent_remaining/dll.) dan
+     * disimpan ke window.__bukitQuota. Juga baca cache kuota yang
+     * Muse simpan di localStorage sesi ini. Tidak ada permintaan
+     * tambahan ke server dan tidak ada angka karangan: bila halaman
+     * tidak pernah memuat data kuota, tidak ada yang dilaporkan.
+     */
+    private void installQuotaHook() {
+        if (webView == null
+                || Store.slotPlatform(this, slotNumber()) != Store.PLATFORM_MUSE) return;
+        String js = "(function(){"
+                + "if(window.__bukitQuotaHook)return;window.__bukitQuotaHook=1;"
+                + "function scan(txt){try{"
+                + "var um=txt.match(/\"(?:percent_used|used_percent|usage_percent|usedPercent|planUsedPercent)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i);"
+                + "var rm=txt.match(/\"(?:percent_remaining|remaining_percent|remainingPercent|planRemainingPercent)\"\\s*:\\s*(\\d+(?:\\.\\d+)?)/i);"
+                + "if(um||rm){var used=um?Math.round(parseFloat(um[1])):100-Math.round(parseFloat(rm[1]));"
+                + "var rem=rm?Math.round(parseFloat(rm[1])):100-used;"
+                + "window.__bukitQuota={used:Math.max(0,Math.min(100,used)),"
+                + "remaining:Math.max(0,Math.min(100,rem)),at:Date.now()};}"
+                + "}catch(e){}}"
+                + "try{['__muse_cached_quota_detail_v2__','__muse_cached_quota__']"
+                + ".forEach(function(k){var v=localStorage.getItem(k);if(v)scan(v);});}catch(e){}"
+                + "var of=window.fetch;"
+                + "if(of){window.fetch=function(){var p=of.apply(this,arguments);"
+                + "try{var u=typeof arguments[0]==='string'?arguments[0]:(arguments[0]&&arguments[0].url)||'';"
+                + "if(/usage|quota|limit|billing|plan|subscription/i.test(u)){"
+                + "p.then(function(r){try{if(r&&r.ok){var ct=(r.headers&&r.headers.get('content-type'))||'';"
+                + "if(ct.indexOf('json')>=0)r.clone().text().then(scan).catch(function(){});}}catch(e){}})"
+                + ".catch(function(){});}}catch(e){}return p;};}"
+                + "var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;"
+                + "XMLHttpRequest.prototype.open=function(m,u){this.__bukitUrl=u;return oo.apply(this,arguments);};"
+                + "XMLHttpRequest.prototype.send=function(){var x=this;"
+                + "if(/usage|quota|limit|billing|plan|subscription/i.test(x.__bukitUrl||'')){"
+                + "x.addEventListener('load',function(){try{scan(x.responseText||'');}catch(e){}});}"
+                + "return os.apply(this,arguments);};"
+                + "})()";
+        webView.evaluateJavascript(js, null);
+    }
+
     private void scrapeTokenInfo() {
         if (webView == null || !pageLoaded) return;
+        installQuotaHook();
         String js = "(function(){"
-                + "var out={pct:-1,kind:'',usage:'',chars:0};"
+                + "var out={pct:-1,kind:'',usage:'',chars:0,quotaUsed:-1,quotaRem:-1};"
+                + "try{if(window.__bukitQuota){out.quotaUsed=window.__bukitQuota.used;"
+                + "out.quotaRem=window.__bukitQuota.remaining;}}catch(e){}"
                 + "try{"
                 + "var main=document.querySelector('main,[role=main],article')"
                 + "||document.body;"
@@ -1063,7 +1115,13 @@ public abstract class SlotActivity extends Activity {
                 String kind = o.optString("kind", "");
                 String usage = o.optString("usage", "");
                 long chars = o.optLong("chars", 0);
-                if (pct >= 0 && pct <= 100 && !kind.isEmpty()) {
+                int quotaRem = o.optInt("quotaRem", -1);
+                int quotaUsed = o.optInt("quotaUsed", -1);
+                if (quotaRem >= 0 && quotaRem <= 100) {
+                    // Angka asli dari respons kuota sesi Muse slot ini.
+                    Store.setUsagePercent(this, slotNumber(), quotaRem, true,
+                            "Kuota Muse terpakai " + quotaUsed + "%", "sesi");
+                } else if (pct >= 0 && pct <= 100 && !kind.isEmpty()) {
                     Store.setUsagePercent(this, slotNumber(), pct,
                             "remaining".equals(kind), usage);
                 }

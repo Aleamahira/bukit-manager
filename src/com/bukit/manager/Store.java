@@ -216,6 +216,56 @@ public final class Store {
         saveSettings(ctx, p);
     }
 
+    // ---------- VPS per slot (1.3.0, ide proxy per akun muse-switcher) ----------
+    /** Penetapan VPS slot: "" = ikut tunnel bersama, "none" = tanpa
+     *  tunnel, selain itu = id profil VPS khusus slot ini. */
+    public static String slotVpsAssignment(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("vps_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static String[] allSlotVpsAssignments(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("vps_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
+    }
+
+    public static void setSlotVpsAssignment(Context ctx, int slot, String assignment) {
+        Properties p = loadSettings(ctx);
+        if (assignment == null || assignment.isEmpty()) p.remove("vps_" + slot);
+        else p.setProperty("vps_" + slot, assignment);
+        saveSettings(ctx, p);
+    }
+
+    /** Tunnel untuk slot ini aktif? Menghormati penetapan per slot:
+     *  "none" bebas, profil khusus harus profil itu yang terhubung,
+     *  bersama memakai tunnel bersama / VPN sistem. */
+    public static boolean isTunnelActiveForSlot(Context ctx, int slot) {
+        String a = slotVpsAssignment(ctx, slot);
+        if ("none".equals(a)) return true;
+        if (!a.isEmpty()) return VpsTunnel.isProfileActive(ctx, a) || isSystemVpn(ctx);
+        return isTunnelActive(ctx);
+    }
+
+    static boolean isSystemVpn(Context ctx) {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_VPN)) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     /**
      * True bila tunnel VPS bawaan Bukit aktif (core Xray jalan dan
      * port proxy lokal terbuka) atau perangkat memakai VPN sistem.
@@ -391,6 +441,14 @@ public final class Store {
     // TERPAKAI. -1 = tidak ada data persen dari halaman.
     public static void setUsagePercent(Context ctx, int slot, int percent,
                                        boolean remaining, String info) {
+        setUsagePercent(ctx, slot, percent, remaining, info, "halaman");
+    }
+
+    /** Sumber angka: "sesi" = respons kuota Muse sendiri (1.3.0),
+     *  "halaman" = teks persen yang tampil di halaman. */
+    public static void setUsagePercent(Context ctx, int slot, int percent,
+                                       boolean remaining, String info,
+                                       String source) {
         if (percent < 0 || percent > 100) return;
         Properties p = loadSettings(ctx);
         p.setProperty("usagePct_" + slot, String.valueOf(percent));
@@ -399,7 +457,23 @@ public final class Store {
             p.setProperty("usage_" + slot, info.trim());
         }
         p.setProperty("usageAt_" + slot, String.valueOf(System.currentTimeMillis()));
+        p.setProperty("usageSource_" + slot, source == null ? "halaman" : source);
         saveSettings(ctx, p);
+    }
+
+    public static String usageSource(Context ctx, int slot) {
+        String v = loadSettings(ctx).getProperty("usageSource_" + slot);
+        return v == null ? "" : v;
+    }
+
+    public static String[] allUsageSources(Context ctx) {
+        Properties p = loadSettings(ctx);
+        String[] out = new String[SLOT_COUNT + 1];
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            String v = p.getProperty("usageSource_" + i);
+            out[i] = v == null ? "" : v;
+        }
+        return out;
     }
 
     public static int usagePercent(Context ctx, int slot) {
@@ -477,7 +551,7 @@ public final class Store {
         Properties p = loadSettings(ctx);
         String[] keys = {"name_", "nameAuto_", "color_", "fav_", "group_",
                 "groupColor_", "platform_", "token_", "tokenPct_",
-                "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_"};
+                "avatarManual_", "usage_", "usageAt_", "usagePct_", "usageRemain_", "usageSource_", "vps_"};
         for (String k : keys) p.remove(k + slot);
         saveSettings(ctx, p);
         File avatar = avatarFile(ctx, slot);
@@ -971,6 +1045,8 @@ public final class Store {
             if (token != null && !token.isEmpty()) o.put("token", token);
             int tokenPct = slotTokenPercent(ctx, i);
             if (tokenPct >= 0) o.put("tokenPercent", tokenPct);
+            String vps = p.getProperty("vps_" + i);
+            if (vps != null && !vps.isEmpty()) o.put("vps", vps);
             if (o.length() > 1) slots.put(o);
         }
         root.put("slots", slots);
@@ -1009,7 +1085,7 @@ public final class Store {
             if (k.startsWith("name_") || k.startsWith("color_") || k.startsWith("fav_")
                     || k.startsWith("group_") || k.startsWith("groupColor_")
                     || k.startsWith("platform_") || k.startsWith("token_")
-                    || k.startsWith("tokenPct_")
+                    || k.startsWith("tokenPct_") || k.startsWith("vps_")
                     || k.startsWith("template_") || k.equals("theme")) {
                 remove.add(k);
             }
@@ -1058,6 +1134,8 @@ public final class Store {
                         p.setProperty("tokenPct_" + slot, String.valueOf(pct));
                     }
                 }
+                String vps = o.optString("vps", "");
+                if (!vps.isEmpty()) p.setProperty("vps_" + slot, vps);
             }
         }
         JSONArray tpls = root.optJSONArray("templates");
