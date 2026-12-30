@@ -258,7 +258,8 @@ public class VpsTunnelService extends Service {
                     // otomatis, maks. 3 percobaan, status terlihat di
                     // notifikasi + file keadaan. Tanpa saklar, berhenti
                     // seperti sebelumnya.
-                    if (Store.wajibVps(this) && reviveAttempts < 3) {
+                    if (Store.wajibVps(this) && reviveAttempts < 3
+                            && !VpsTunnel.reviveSuppressed()) {
                         reviveAttempts++;
                         startForegroundWith("Tunnel terputus, "
                                 + "menghidupkan kembali ("

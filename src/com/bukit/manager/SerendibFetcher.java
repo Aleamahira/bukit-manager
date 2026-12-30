@@ -3,6 +3,7 @@ package com.bukit.manager;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -213,7 +214,10 @@ public final class SerendibFetcher {
     }
 
     private static String get(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        // Daftar config selalu lewat jalur biasa (1.3.6), tidak
+        // pernah lewat proxy tunnel yang sedang diperbaiki.
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(url).openConnection(Proxy.NO_PROXY);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("User-Agent",

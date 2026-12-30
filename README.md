@@ -12,6 +12,29 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.6
+
+- **Jendela pemeriksaan Serendib lewat jalur biasa** — proses utama
+  ikut memasang ProxyOverride WebView saat tunnel terhubung,
+  sehingga halaman pemeriksaan config (vpnlk.online) diarahkan ke
+  proxy tunnel dan gagal `ERR_PROXY_CONNECTION_FAILED` bila tunnel
+  mati/lambat. Sekarang override proses utama dicabut sebelum
+  jendela pemeriksaan dibuka (halaman dimuat setelah pencabutan
+  selesai) dan dipulihkan sesudahnya; domain sumber config
+  (vpnlk.online, raw.githubusercontent.com,
+  *.githubusercontent.com) dan pemeriksaan Turnstile
+  (challenges.cloudflare.com) juga jadi bypass rule di semua
+  ProxyConfig, dan pengambilan daftar config memakai
+  `Proxy.NO_PROXY` eksplisit. Proxy slot (proses sendiri) tidak
+  terganggu.
+- **Status tunnel jujur saat IP gagal diperiksa** — bila status
+  Terhubung tetapi pemeriksaan IP keluar lewat tunnel gagal,
+  tunnel ditandai tidak sehat (core profil bersama dimatikan,
+  keadaan error + alasan tampil, proxy slot dicabut) dan reshuffle
+  otomatis ke config berikutnya langsung dimulai, bukan tetap
+  menulis Terhubung. Revive otomatis profil lama ditahan selama
+  reshuffle berjalan agar tidak balapan.
+
 ## Baru di 1.3.5
 
 - **Tombol "Hubungkan sekarang" di layar tahan Wajib lewat VPS** —

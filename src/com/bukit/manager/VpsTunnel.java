@@ -58,6 +58,14 @@ public final class VpsTunnel {
     private static final java.util.Map<String, Integer> ports =
             new java.util.HashMap<>();
     private static String sharedProfileId = "";
+    /** Selama ini service tidak menghidupkan kembali profil lama
+     *  sesudah markUnhealthy (1.3.6): pemulihan diambil alih
+     *  reshuffle otomatis, revive profil yang sama akan balapan. */
+    private static volatile long suppressReviveUntil = 0;
+
+    public static boolean reviveSuppressed() {
+        return System.currentTimeMillis() < suppressReviveUntil;
+    }
     private static boolean coreEnvReady = false;
 
     private VpsTunnel() {
@@ -287,6 +295,95 @@ public final class VpsTunnel {
         if (d.contains("ERR_PROXY") || d.contains("ERR_TUNNEL")
                 || d.contains("ERR_SOCKS")) return true;
         return errorCode == -6 || errorCode == -5;
+    }
+
+    /**
+     * Domain sumber config + pemeriksaan Turnstile yang WAJIB lewat
+     * jalur biasa, tidak lewat proxy tunnel (1.3.6). Jendela
+     * pemeriksaan Serendib berjalan di WebView proses utama; proses
+     * utama ikut memasang ProxyOverride saat tunnel terhubung,
+     * sehingga vpnlk.online diarahkan ke proxy tunnel — bila tunnel
+     * mati/lambat, halaman pemeriksaan gagal
+     * ERR_PROXY_CONNECTION_FAILED sebelum config baru sempat
+     * diambil (screenshot Alea 1.3.5). Aturan bypass ini dipasang di
+     * SEMUA ProxyConfig (tunnel bersama, profil per slot, Account
+     * Proxy manual), jadi mengambil config tidak pernah bergantung
+     * pada tunnel yang sedang diperbaiki.
+     */
+    static final String[] CONFIG_BYPASS_RULES = {
+            "vpnlk.online", "*.vpnlk.online",
+            "raw.githubusercontent.com", "*.githubusercontent.com",
+            "challenges.cloudflare.com"};
+
+    /** Host ini sumber config/pemeriksaan yang harus bypass proxy? */
+    static boolean isConfigSourceHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(java.util.Locale.ROOT);
+        return h.equals("vpnlk.online") || h.endsWith(".vpnlk.online")
+                || h.equals("raw.githubusercontent.com")
+                || h.endsWith(".githubusercontent.com")
+                || h.equals("challenges.cloudflare.com");
+    }
+
+    /** Builder ProxyConfig dengan bypass loopback + sumber config. */
+    private static ProxyConfig.Builder proxyBuilder(String rule) {
+        ProxyConfig.Builder b = new ProxyConfig.Builder()
+                .addProxyRule(rule)
+                .addBypassRule("127.0.0.1")
+                .addBypassRule("localhost");
+        for (String bypass : CONFIG_BYPASS_RULES) {
+            b.addBypassRule(bypass);
+        }
+        return b;
+    }
+
+    /**
+     * Pemeriksaan IP keluar lewat tunnel gagal padahal status
+     * terhubung = tunnel tidak sehat (1.3.6). fetchExitIp sudah
+     * mencoba ipapi/ipify/checkip, jadi null berarti jalur tunnel
+     * benar-benar tidak menjawab, bukan satu situs IP yang down.
+     */
+    static boolean exitIpCheckUnhealthy(boolean viaTunnel, String ip) {
+        return viaTunnel && (ip == null || ip.trim().isEmpty());
+    }
+
+    /**
+     * Tandai tunnel bersama tidak sehat (1.3.6): core profil bersama
+     * dimatikan agar heartbeat tidak menghidupkan status
+     * "Terhubung" lagi, keadaan ditulis error + alasan jujur, proxy
+     * slot dicabut lewat broadcast. Pemulihan/reshuffle dipicu
+     * pemanggil (MainActivity) sesudah ini.
+     */
+    public static synchronized void markUnhealthy(Context ctx,
+                                                  String reason) {
+        suppressReviveUntil = System.currentTimeMillis() + 5 * 60 * 1000L;
+        State s = readState(ctx);
+        String profileId = s.profileId;
+        String profileName = s.profileName;
+        if (profileId != null && !profileId.isEmpty()) {
+            stopProfileLocked(profileId);
+            if (profileId.equals(sharedProfileId)) sharedProfileId = "";
+            JSONObject e = s.profiles.optJSONObject(profileId);
+            if (e != null) {
+                try {
+                    e.put("phase", "error");
+                    e.put("exitIp", "");
+                    e.put("lastError", reason);
+                    e.put("heartbeatAt", 0);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        s.running = false;
+        s.phase = "error";
+        s.exitIp = "";
+        s.progress = "";
+        s.lastError = reason;
+        if (profileName != null && !profileName.isEmpty()) {
+            s.profileName = profileName;
+        }
+        writeState(ctx, s);
+        applyWebViewProxy(ctx);
     }
 
     /** Cabut ProxyController proses ini tanpa syarat (1.3.3). */
@@ -531,6 +628,7 @@ public final class VpsTunnel {
                     + " gagal. Config mungkin mati/ditolak server; "
                     + "ambil config lain (ping terkecil) lalu coba lagi.");
         }
+        suppressReviveUntil = 0;
         State s = readState(ctx);
         if (shared) {
             s.running = true;
@@ -695,11 +793,7 @@ public final class VpsTunnel {
                         rule = spec.scheme + "://" + spec.host
                                 + ":" + spec.port;
                     }
-                    ProxyConfig manualConfig = new ProxyConfig.Builder()
-                            .addProxyRule(rule)
-                            .addBypassRule("127.0.0.1")
-                            .addBypassRule("localhost")
-                            .build();
+                    ProxyConfig manualConfig = proxyBuilder(rule).build();
                     ProxyController.getInstance().setProxyOverride(
                             manualConfig, MAIN_EXECUTOR, done);
                     return;
@@ -710,11 +804,8 @@ public final class VpsTunnel {
             // boleh menunjuk port mati — itu yang membuat slot putih.
             int proxyPort = slotProxyPort(ctx, slot);
             if (proxyPort > 0) {
-                ProxyConfig config = new ProxyConfig.Builder()
-                        .addProxyRule("http://127.0.0.1:" + proxyPort)
-                        .addBypassRule("127.0.0.1")
-                        .addBypassRule("localhost")
-                        .build();
+                ProxyConfig config = proxyBuilder(
+                        "http://127.0.0.1:" + proxyPort).build();
                 ProxyController.getInstance().setProxyOverride(
                         config, MAIN_EXECUTOR, done);
             } else {
@@ -958,10 +1049,13 @@ public final class VpsTunnel {
     }
 
     private static String fetchExitIp(Proxy proxy) {
+        // Jalur biasa harus eksplisit NO_PROXY (1.3.6): jangan sampai
+        // proxy sistem/tunnel ikut dipakai untuk pemeriksaan langsung.
+        Proxy effective = proxy == null ? Proxy.NO_PROXY : proxy;
         try {
-            HttpURLConnection conn = (HttpURLConnection) (proxy == null
-                    ? new URL("https://ipapi.co/json/").openConnection()
-                    : new URL("https://ipapi.co/json/").openConnection(proxy));
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL("https://ipapi.co/json/")
+                            .openConnection(effective);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
             conn.setRequestProperty("User-Agent", "BukitManager/1.2.4");
@@ -992,9 +1086,8 @@ public final class VpsTunnel {
                 "https://checkip.amazonaws.com"};
         for (String url : urls) {
             try {
-                HttpURLConnection conn = (HttpURLConnection) (proxy == null
-                        ? new URL(url).openConnection()
-                        : new URL(url).openConnection(proxy));
+                HttpURLConnection conn = (HttpURLConnection)
+                        new URL(url).openConnection(effective);
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 try (BufferedReader reader = new BufferedReader(

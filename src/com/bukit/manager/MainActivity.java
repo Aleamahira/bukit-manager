@@ -1321,7 +1321,10 @@ public class MainActivity extends Activity {
                         && !tunnelState.exitIp.isEmpty()
                         ? "IP keluar (terverifikasi lewat tunnel): "
                                 + tunnelState.exitIp
-                        : "IP keluar: belum diperiksa", 13,
+                        : tunnel
+                                ? "IP keluar: belum terverifikasi "
+                                        + "\u2014 ketuk Periksa IP keluar"
+                                : "IP keluar: belum diperiksa", 13,
                 theme.textMuted, false);
         status.addView(exitIp, marginTop(6));
         status.addView(Ui.text(this, tunnel
@@ -1342,12 +1345,40 @@ public class MainActivity extends Activity {
                 String ip = viaTunnel
                         ? VpsTunnel.fetchExitIpViaProxy()
                         : VpsTunnel.fetchExitIpDirect();
-                runOnUiThread(() -> exitIp.setText(ip == null
-                        ? "IP keluar: gagal diperiksa (jaringan?)"
-                        : viaTunnel
-                                ? "IP keluar lewat tunnel VPS: " + ip
-                                : "IP keluar langsung perangkat "
-                                        + "(tanpa tunnel): " + ip));
+                runOnUiThread(() -> {
+                    if (VpsTunnel.exitIpCheckUnhealthy(viaTunnel, ip)) {
+                        // Status bilang Terhubung tetapi IP keluar
+                        // lewat tunnel gagal diperiksa (screenshot
+                        // Alea 1.3.5): tunnel tidak sehat. Jangan
+                        // tetap menulis Terhubung \u2014 tandai error,
+                        // cabut proxy slot, lalu reshuffle otomatis
+                        // ke config berikutnya (1.3.6).
+                        String reason = "Tunnel tidak sehat: status "
+                                + "terhubung, tetapi IP keluar lewat "
+                                + "tunnel gagal diperiksa. Mengacak "
+                                + "config lain otomatis\u2026";
+                        VpsTunnel.markUnhealthy(this, reason);
+                        exitIp.setText("IP keluar: gagal diperiksa "
+                                + "lewat tunnel \u2014 tunnel ditandai "
+                                + "tidak sehat, reshuffle otomatis "
+                                + "dimulai.");
+                        Toast.makeText(this, reason,
+                                Toast.LENGTH_LONG).show();
+                        if (!autoReshuffleInFlight) {
+                            autoReshuffleTries = 0;
+                            autoReshuffleChainStartedAt =
+                                    System.currentTimeMillis();
+                            startAutoReshuffle();
+                        }
+                        return;
+                    }
+                    exitIp.setText(ip == null
+                            ? "IP keluar: gagal diperiksa (jaringan?)"
+                            : viaTunnel
+                                    ? "IP keluar lewat tunnel VPS: " + ip
+                                    : "IP keluar langsung perangkat "
+                                            + "(tanpa tunnel): " + ip);
+                });
             }).start();
         });
         statusBtns.addView(checkIp, new LinearLayout.LayoutParams(0,
@@ -2177,6 +2208,11 @@ public class MainActivity extends Activity {
             done[0] = true;
             handler.removeCallbacks(poll[0]);
             web.destroy();
+            // Pulihkan ProxyOverride proses utama mengikuti keadaan
+            // tunnel (1.3.6). Slot berjalan di prosesnya sendiri
+            // dengan override-nya sendiri, jadi proxy slot tidak
+            // terganggu selama jendela pemeriksaan terbuka.
+            VpsTunnel.applyWebViewProxy(this);
         });
         dialog.show();
         if (dialog.getWindow() != null) {
@@ -2184,7 +2220,21 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT);
         }
-        web.loadUrl(entry.configUrl());
+        // Jendela pemeriksaan Serendib WAJIB lewat jalur biasa
+        // (1.3.6): proses utama ikut memasang ProxyOverride saat
+        // tunnel terhubung, sehingga halaman pemeriksaan diarahkan
+        // ke proxy tunnel \u2014 bila tunnel mati/lambat, halaman
+        // gagal ERR_PROXY_CONNECTION_FAILED (screenshot Alea
+        // 1.3.5). Cabut override proses utama dulu, muat halaman
+        // hanya setelah pencabutan selesai. Domain sumber config
+        // juga sudah jadi bypass rule di semua ProxyConfig.
+        status.setText("Membuka pemeriksaan config lewat jalur "
+                + "biasa (tanpa tunnel)\u2026");
+        VpsTunnel.clearWebViewProxy(this, () -> {
+            if (!done[0] && dialog.isShowing()) {
+                web.loadUrl(entry.configUrl());
+            }
+        });
         // Batas tunggu pemeriksaan: 2 menit, sesudah itu beri tahu user.
         handler.postDelayed(() -> {
             if (!done[0] && dialog.isShowing()) {
