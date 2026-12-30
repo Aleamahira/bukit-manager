@@ -1,6 +1,7 @@
 package com.bukit.manager;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -34,6 +35,9 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -49,7 +53,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.4 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.5 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
@@ -67,6 +71,8 @@ public class MainActivity extends Activity {
     private String filter = "all"; // all | fav | recent | unopened | group:<nama>
     private int platform = Store.PLATFORM_MUSE;
     private int pendingPhotoSlot = 0;
+    private String lastSerendibId = "";   // config terakhir dari tombol Tambahkan/Reshuffle
+    private String lastSerendibProtocol = "vmess";
 
     private static final String[] TAB_LABELS = {"Akun", "Monitor", "VPS", "Sesi", "Pengaturan"};
     private static final String[] TAB_ICONS = {"\uD83D\uDC64", "\uD83D\uDCC8",
@@ -1028,47 +1034,35 @@ public class MainActivity extends Activity {
         }
         page.addView(status, marginTop(12));
 
-        // --- panduan alur tutorial (Gebang Studio / Gemuse) ---
-        page.addView(sectionTitle("Panduan Cepat (seperti Tutorial)"));
+        // --- panduan singkat (tanpa tutorial video) ---
+        page.addView(sectionTitle("Panduan Cepat"));
         page.addView(bodyText(
-                "1. Ketuk \u201C+ VMess\u201D di bawah (satu jalur koneksi "
-                        + "dipakai semua akun).\n"
-                        + "2. Ambil config gratis di Serendib Nodes: filter negara "
-                        + "India, tipe VMess, pilih ping terkecil (contoh di video: "
-                        + "ws port 80, ping 72\u201382 ms), salin config-nya.\n"
-                        + "3. Beri nama \u201CVMess India\u201D, tempel config, "
-                        + "ketuk Impor & Simpan Profil.\n"
-                        + "4. Nyalakan saklar \u201CWajib lewat VPS\u201D di bawah "
-                        + "agar Muse tidak terbuka lewat jalur biasa.\n"
-                        + "5. Ketuk \u201CHubungkan\u201D pada profil \u2014 "
-                        + "tunnel langsung jalan dari dalam Bukit Manager, "
-                        + "tanpa memasang aplikasi lain.\n"
-                        + "6. Kembali ke sini, ketuk \u201CPeriksa IP keluar\u201D "
-                        + "\u2014 pastikan terbaca kota/negara server (di video: "
-                        + "Mumbai, India).\n"
-                        + "7. Buka slot Muse dan uji buat video yang sebelumnya "
-                        + "gagal karena region lock.\n\n"
+                "1. Ketuk \u201C+ VMess\u201D (atau \u201C+ VLESS\u201D) di "
+                        + "bawah \u2014 aplikasi mengambil config gratis "
+                        + "server India ping terkecil dari Serendib Nodes dan "
+                        + "mengisi kolom nama + tautan otomatis. Bila situs "
+                        + "meminta pemeriksaan singkat, selesaikan di jendela "
+                        + "yang muncul.\n"
+                        + "2. Tidak cocok? Ketuk \u201C\uD83D\uDD00 Acak / "
+                        + "Reshuffle\u201D untuk config India lain secara "
+                        + "acak.\n"
+                        + "3. Ketuk \u201CImpor & Simpan Profil\u201D, nyalakan "
+                        + "saklar \u201CWajib lewat VPS\u201D, lalu ketuk "
+                        + "\u201CHubungkan\u201D pada profil \u2014 tunnel "
+                        + "langsung jalan dari dalam Bukit Manager, tanpa "
+                        + "memasang aplikasi lain.\n"
+                        + "4. Ketuk \u201CPeriksa IP keluar\u201D \u2014 "
+                        + "pastikan terbaca kota/negara server (mis. Mumbai, "
+                        + "India), lalu buka slot Muse.\n\n"
                         + "Peringatan jujur: config gratis berarti server orang "
                         + "lain; lalu lintasmu melewati server itu. Pakai untuk "
                         + "kebutuhan region, jangan untuk perbankan/sandi penting, "
-                        + "dan ganti config bila servernya mati."));
-        LinearLayout guideBtns = new LinearLayout(this);
-        guideBtns.setOrientation(LinearLayout.HORIZONTAL);
-        Button serendib = Ui.pillButton(this, "Buka Serendib Nodes",
-                theme.primary, theme.onPrimary);
-        serendib.setOnClickListener(v -> openUrl(
-                "https://vpnlk.online/type/vmess", "Serendib Nodes"));
-        guideBtns.addView(serendib, new LinearLayout.LayoutParams(0,
-                Ui.dp(this, 46), 1f));
-        Button tutorial = Ui.pillButton(this, "Tonton Tutorial",
+                        + "dan acak/ganti config bila servernya mati."));
+        Button serendib = Ui.pillButton(this, "Buka Serendib Nodes (manual)",
                 theme.sagePale, theme.dark ? theme.text : theme.primary);
-        tutorial.setOnClickListener(v -> openUrl(
-                "https://youtu.be/3hGDijzRgv0", "YouTube"));
-        LinearLayout.LayoutParams tutLp = new LinearLayout.LayoutParams(0,
-                Ui.dp(this, 46), 1f);
-        tutLp.leftMargin = Ui.dp(this, 10);
-        guideBtns.addView(tutorial, tutLp);
-        page.addView(guideBtns, marginTop(12));
+        serendib.setOnClickListener(v -> openUrl(
+                "https://vpnlk.online/country/in/vmess", "Serendib Nodes"));
+        page.addView(serendib, marginTop(12));
 
         // --- saklar wajib lewat VPS ---
         LinearLayout wajibCard = new LinearLayout(this);
@@ -1106,31 +1100,35 @@ public class MainActivity extends Activity {
         nameBox.setSingleLine(true);
         EditText importBox = Ui.input(this, theme,
                 "Tempel tautan vmess:// atau vless:// di sini");
+        TextView fetchStatus = Ui.text(this, "", 12, theme.textMuted, false);
         LinearLayout addRow = new LinearLayout(this);
         addRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] addKinds = {{"+ Profil baru", ""},
-                {"+ VLESS", "VLESS India"}, {"+ VMess", "VMess India"}};
+        String[][] addKinds = {{"+ Profil baru", "vmess"},
+                {"+ VLESS", "vless"}, {"+ VMess", "vmess"}};
         for (int i = 0; i < addKinds.length; i++) {
-            final String suggested = addKinds[i][1];
+            final String proto = addKinds[i][1];
             Button addBtn = Ui.pillButton(this, addKinds[i][0],
                     i == 2 ? theme.primary : theme.sagePale,
                     i == 2 ? theme.onPrimary
                             : (theme.dark ? theme.text : theme.primary));
-            addBtn.setOnClickListener(v -> {
-                if (!suggested.isEmpty()) nameBox.setText(suggested);
-                importBox.requestFocus();
-                Toast.makeText(this, suggested.isEmpty()
-                        ? "Tempel tautan vmess:// atau vless:// lalu impor."
-                        : "Nama diisi \u201C" + suggested + "\u201D. Tempel "
-                                + "config-nya lalu ketuk Impor & Simpan Profil.",
-                        Toast.LENGTH_LONG).show();
-            });
+            addBtn.setOnClickListener(v -> fetchSerendib(proto, false,
+                    nameBox, importBox, fetchStatus));
             LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0,
                     Ui.dp(this, 44), 1f);
             if (i > 0) addLp.leftMargin = Ui.dp(this, 8);
             addRow.addView(addBtn, addLp);
         }
         page.addView(addRow, marginTop(8));
+        Button reshuffle = Ui.pillButton(this,
+                "\uD83D\uDD00  Acak / Reshuffle config India",
+                theme.sagePale, theme.dark ? theme.text : theme.primary);
+        reshuffle.setOnClickListener(v -> fetchSerendib(
+                lastSerendibProtocol, true, nameBox, importBox, fetchStatus));
+        LinearLayout.LayoutParams reshuffleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+        reshuffleLp.topMargin = Ui.dp(this, 8);
+        page.addView(reshuffle, reshuffleLp);
+        page.addView(fetchStatus, marginTop(6));
         page.addView(nameBox, marginTop(10));
         importBox.setMinLines(2);
         importBox.setGravity(Gravity.TOP);
@@ -1365,6 +1363,163 @@ public class MainActivity extends Activity {
                     + (e.getMessage() == null ? e.getClass().getSimpleName()
                             : e.getMessage());
         }
+    }
+
+
+    /**
+     * Tombol Tambahkan / Reshuffle (1.2.5): ambil daftar config India
+     * dari Serendib Nodes, pilih ping terkecil (Tambahkan) atau acak
+     * berbeda dari sebelumnya (Reshuffle), lalu buka halaman config-nya
+     * di WebView dalam aplikasi. Tautan config situs itu dilindungi
+     * pemeriksaan Turnstile; pemeriksaan selesai normal di WebView,
+     * lalu tautan yang tampil dibaca dan diisikan ke kolom nama +
+     * tautan otomatis. Kolom tetap bisa diisi manual kapan pun.
+     */
+    private void fetchSerendib(String protocol, boolean reshuffle,
+                               EditText nameBox, EditText importBox,
+                               TextView status) {
+        status.setText(reshuffle
+                ? "Mengacak config India lain dari Serendib Nodes\u2026"
+                : "Mengambil config India ping terkecil dari Serendib Nodes\u2026");
+        new Thread(() -> {
+            try {
+                java.util.List<SerendibFetcher.Entry> list =
+                        SerendibFetcher.fetchIndia(protocol);
+                SerendibFetcher.Entry pick;
+                if (reshuffle) {
+                    pick = SerendibFetcher.pickDifferent(list,
+                            lastSerendibId, new java.util.Random());
+                    if (pick == null) {
+                        // Daftar protokol ini cuma satu: acak dari protokol lain.
+                        String other = "vmess".equals(protocol) ? "vless" : "vmess";
+                        list = SerendibFetcher.fetchIndia(other);
+                        pick = SerendibFetcher.pickDifferent(list,
+                                lastSerendibId, new java.util.Random());
+                    }
+                    if (pick == null) throw new Exception(
+                            "Belum ada config India lain untuk diacak saat ini.");
+                } else {
+                    pick = list.get(0);
+                }
+                final SerendibFetcher.Entry chosen = pick;
+                runOnUiThread(() -> openSerendibConfig(chosen, nameBox,
+                        importBox, status));
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    status.setText("Gagal mengambil config: "
+                            + (e.getMessage() == null ? "jaringan?"
+                                    : e.getMessage()));
+                    Toast.makeText(this, "Gagal mengambil config Serendib "
+                            + "Nodes. Kolom tetap bisa diisi manual.",
+                            Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private void openSerendibConfig(SerendibFetcher.Entry entry,
+                                    EditText nameBox, EditText importBox,
+                                    TextView status) {
+        lastSerendibId = entry.id;
+        lastSerendibProtocol = entry.protocol;
+        nameBox.setText(entry.suggestedName());
+        status.setText("Config terpilih: " + entry.suggestedName()
+                + ". Membuka halaman config-nya\u2026");
+        Dialog dialog = new Dialog(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(theme.background);
+        box.setPadding(Ui.dp(this, 14), Ui.dp(this, 12),
+                Ui.dp(this, 14), Ui.dp(this, 12));
+        box.addView(Ui.text(this, entry.suggestedName(), 16, theme.text, true));
+        TextView hint = Ui.text(this,
+                "Selesaikan pemeriksaan singkat di bawah bila diminta \u2014 "
+                        + "tautan config akan terisi otomatis ke kolom nama + "
+                        + "tautan. Tutup jendela ini untuk batal.",
+                12, theme.textMuted, false);
+        box.addView(hint, marginTop(4));
+        WebView web = new WebView(this);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setUserAgentString("Mozilla/5.0 (Linux; Android 13) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                + "Chrome/120.0 Mobile Safari/537.36");
+        final boolean[] done = {false};
+        final android.os.Handler handler =
+                new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable[] poll = new Runnable[1];
+        poll[0] = () -> {
+            if (done[0]) return;
+            web.evaluateJavascript(
+                    "(function(){var e=document.getElementById('config-text');"
+                            + "return e&&!e.hidden?e.textContent.trim():'';})()",
+                    value -> {
+                        String uri = value == null ? ""
+                                : value.replaceAll("^\"|\"$", "")
+                                        .replace("\\/", "/").trim();
+                        if (uri.startsWith("vmess://")
+                                || uri.startsWith("vless://")) {
+                            done[0] = true;
+                            try {
+                                VpsProfile.parse(uri);
+                                importBox.setText(uri);
+                                nameBox.setText(entry.suggestedName());
+                                status.setText("Terisi otomatis: "
+                                        + entry.suggestedName()
+                                        + ". Ketuk Impor & Simpan Profil, "
+                                        + "lalu Hubungkan. Tidak cocok? "
+                                        + "Ketuk Acak / Reshuffle.");
+                                Toast.makeText(this, "Config terisi otomatis: "
+                                        + entry.suggestedName(),
+                                        Toast.LENGTH_LONG).show();
+                            } catch (Exception e) {
+                                status.setText("Tautan dari situs tidak valid: "
+                                        + e.getMessage());
+                            }
+                            dialog.dismiss();
+                        }
+                    });
+            if (!done[0]) handler.postDelayed(poll[0], 1000);
+        };
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                handler.postDelayed(poll[0], 800);
+            }
+        });
+        LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        webLp.topMargin = Ui.dp(this, 10);
+        box.addView(web, webLp);
+        Button cancel = Ui.pillButton(this, "Batal",
+                theme.sagePale, theme.dark ? theme.text : theme.primary);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+        cancelLp.topMargin = Ui.dp(this, 10);
+        box.addView(cancel, cancelLp);
+        dialog.setContentView(box);
+        dialog.setOnDismissListener(d -> {
+            done[0] = true;
+            handler.removeCallbacks(poll[0]);
+            web.destroy();
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        web.loadUrl(entry.configUrl());
+        // Batas tunggu pemeriksaan: 2 menit, sesudah itu beri tahu user.
+        handler.postDelayed(() -> {
+            if (!done[0] && dialog.isShowing()) {
+                hint.setText("Pemeriksaan belum selesai. Selesaikan "
+                        + "pemeriksaannya, atau tutup jendela ini lalu "
+                        + "ketuk Acak / Reshuffle untuk config lain.");
+            }
+        }, 120000);
     }
 
     private void openUrl(String url, String label) {

@@ -12,6 +12,24 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.2.5
+
+- **Tombol Tambahkan otomatis + Reshuffle di halaman VPS** — ketuk
+  **+ VMess** / **+ VLESS** / **+ Profil baru**, aplikasi mengambil
+  daftar config gratis server **India** dari **Serendib Nodes**
+  (`vpnlk.online/country/in/vmess|vless`), memilih ping terkecil,
+  membuka halaman config-nya di WebView dalam aplikasi (pemeriksaan
+  singkat situs diselesaikan normal di sana), lalu mengisi kolom
+  **nama profil** (mis. "VMess India • 62 ms") dan **tautan**
+  `vmess://`/`vless://` otomatis. Tinggal ketuk **Impor & Simpan
+  Profil** lalu **Hubungkan**. Tombol **🔀 Acak / Reshuffle**
+  mengambil config India lain secara acak (berbeda dari sebelumnya,
+  diutamakan separuh ping terkecil). Satu permintaan daftar per
+  ketuk, timeout jelas, error ditampilkan apa adanya, dan kolom
+  tetap bisa diisi manual. Tidak ada config karangan.
+- **Tutorial video dihapus dari aplikasi** — tidak ada lagi tombol
+  atau tautan tutorial; panduan singkat di halaman VPS tetap ada.
+
 ## Baru di 1.2.4
 
 - **Tunnel VPS terhubung langsung dari dalam aplikasi — tanpa
@@ -52,8 +70,7 @@ pengguna sendiri.
   + VLESS / + VMess**, panduan singkat ala tutorial Gebang Studio
   (ambil config gratis di **Serendib Nodes** `vpnlk.online`: filter
   India, tipe VMess, ping terkecil; beri nama "VMess India"; tempel
-  config), tombol **Buka Serendib Nodes** dan **Tonton Tutorial**
-  (https://youtu.be/3hGDijzRgv0), saklar **Wajib lewat VPS** (slot
+  config), tombol **Buka Serendib Nodes**, saklar **Wajib lewat VPS** (slot
   ditahan dan halaman tidak dimuat bila tunnel belum aktif, agar akun
   tidak terbuka lewat jalur biasa), tombol **Hubungkan** per profil
   (salin tautan + buka aplikasi tunnel), dan **Periksa IP keluar**
@@ -261,14 +278,14 @@ pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.2.4.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.2.5.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.2.4: lihat catatan rilis v1.2.4 di GitHub.
+SHA-256 APK rilis 1.2.5: lihat catatan rilis v1.2.5 di GitHub.
 
 ## Cara Pakai
 
@@ -380,7 +397,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.2.4.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.2.5.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -400,5 +417,5 @@ build.sh                 script build APK end-to-end
 fetch-core.sh            unduh + verifikasi core Xray & AndroidX WebKit ke libs/
 ```
 
-Package: `com.bukit.manager` • versionName 1.2.4 • versionCode 10 •
+Package: `com.bukit.manager` • versionName 1.2.5 • versionCode 11 •
 minSdk 28 • targetSdk 34.
