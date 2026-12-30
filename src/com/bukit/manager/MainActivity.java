@@ -53,7 +53,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.8 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.9 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
@@ -77,6 +77,8 @@ public class MainActivity extends Activity {
     // India dulu lalu Singapura/Jepang/Belanda/Jerman).
     private int autoReshuffleTries = 0;
     private String lastHandledTunnelError = "";
+    private long lastHandledTunnelErrorAt = 0;
+    private boolean autoReshuffleInFlight = false;
     private EditText vpsNameBox;
     private EditText vpsImportBox;
     private TextView vpsFetchStatus;
@@ -956,39 +958,89 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this, error,
                                 Toast.LENGTH_LONG).show();
                     }
-                    if (tab == 2) showTab(2);
+                    boolean museFail = error != null
+                            && error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX);
+                    if (tab == 2 || museFail) showTab(2);
                     // Muse menolak server ini: reshuffle otomatis ke
                     // config lain (maks. 8 kali: India, lalu Singapura,
                     // Jepang, Belanda, Jerman), impor + hubungkan
                     // sendiri. Pemeriksaan situs tetap diselesaikan user
                     // di jendela yang muncul bila diminta.
-                    if (error != null
-                            && error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX)
-                            && !error.equals(lastHandledTunnelError)
-                            && autoReshuffleTries < 8
-                            && vpsNameBox != null) {
+                    // Perbaikan 1.2.9: jangan berhenti setelah 1
+                    // percobaan. Penyebab lama: syarat vpsNameBox != null
+                    // (null bila halaman VPS belum dibangun ulang),
+                    // dedupe pesan error persis sama (server sama =
+                    // pesan sama = percobaan berikutnya dibuang), dan
+                    // kegagalan ambil config/dialog tidak melanjutkan
+                    // rantai. Sekarang halaman VPS dibangun dulu,
+                    // dedupe hanya untuk broadcast ganda <5 detik, dan
+                    // setiap kegagalan rantai memanggil percobaan
+                    // berikutnya sampai batas 8.
+                    long now = System.currentTimeMillis();
+                    boolean duplicateBroadcast = museFail
+                            && error.equals(lastHandledTunnelError)
+                            && now - lastHandledTunnelErrorAt < 5000;
+                    if (museFail && !duplicateBroadcast
+                            && !autoReshuffleInFlight) {
                         lastHandledTunnelError = error;
-                        autoReshuffleTries++;
-                        String[] seq = {"in", "in", "sg", "jp", "nl",
-                                "de", "sg", "jp"};
-                        String country = seq[Math.min(autoReshuffleTries - 1,
-                                seq.length - 1)];
-                        String proto = autoReshuffleTries % 2 == 0
-                                ? ("vmess".equals(lastSerendibProtocol)
-                                        ? "vless" : "vmess")
-                                : lastSerendibProtocol;
-                        Toast.makeText(MainActivity.this,
-                                "Muse menolak server itu. Mengacak config "
-                                        + SerendibFetcher.countryName(country)
-                                        + " otomatis (percobaan "
-                                        + autoReshuffleTries + " dari 8)…",
-                                Toast.LENGTH_LONG).show();
-                        fetchSerendib(country, proto, true,
-                                vpsNameBox, vpsImportBox, vpsFetchStatus,
-                                true);
+                        lastHandledTunnelErrorAt = now;
+                        startAutoReshuffle();
                     }
                 }
             };
+
+    /**
+     * Satu langkah reshuffle otomatis lintas negara. Dipanggil dari
+     * broadcast kegagalan Muse dan dari setiap kegagalan rantai
+     * (ambil daftar gagal, dialog pemeriksaan dibatalkan/timeout,
+     * tautan tidak valid) sampai batas 8 percobaan, dengan progres
+     * terlihat di status + toast.
+     */
+    private void startAutoReshuffle() {
+        if (autoReshuffleTries >= 8) {
+            autoReshuffleInFlight = false;
+            if (vpsFetchStatus != null) {
+                vpsFetchStatus.setText("Reshuffle otomatis berhenti: "
+                        + "8 config sudah dicoba dan Muse belum lolos. "
+                        + "Ketuk Acak / Reshuffle untuk mencoba lagi, "
+                        + "atau salin diagnostik.");
+            }
+            return;
+        }
+        if (vpsNameBox == null || vpsImportBox == null
+                || vpsFetchStatus == null) {
+            showTab(2);
+        }
+        if (vpsNameBox == null) return;
+        autoReshuffleInFlight = true;
+        autoReshuffleTries++;
+        String[] seq = {"in", "in", "sg", "jp", "nl", "de", "sg", "jp"};
+        String country = seq[Math.min(autoReshuffleTries - 1,
+                seq.length - 1)];
+        String proto = autoReshuffleTries % 2 == 0
+                ? ("vmess".equals(lastSerendibProtocol)
+                        ? "vless" : "vmess")
+                : lastSerendibProtocol;
+        String msg = "Muse menolak server itu. Mengacak config "
+                + SerendibFetcher.countryName(country)
+                + " otomatis (percobaan " + autoReshuffleTries
+                + " dari 8)…";
+        vpsFetchStatus.setText(msg);
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        fetchSerendib(country, proto, true, vpsNameBox, vpsImportBox,
+                vpsFetchStatus, true);
+    }
+
+    /** Lanjutkan rantai reshuffle setelah satu langkah gagal. */
+    private void continueAutoReshuffle(String why) {
+        autoReshuffleInFlight = false;
+        if (vpsFetchStatus != null && why != null && !why.isEmpty()) {
+            vpsFetchStatus.setText(why + " Melanjutkan reshuffle "
+                    + "otomatis…");
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed(this::startAutoReshuffle, 800);
+    }
 
     /** Diagnostik aman dibagikan: tanpa UUID/tautan profil. */
     private String buildDiagnostics() {
@@ -1421,6 +1473,8 @@ public class MainActivity extends Activity {
                 }
                 autoReshuffleTries = 0;
                 lastHandledTunnelError = "";
+                lastHandledTunnelErrorAt = 0;
+                autoReshuffleInFlight = false;
                 Toast.makeText(this, "Menghubungkan \u201C" + profile.name
                         + "\u201D\u2026 menguji IP keluar + Muse.",
                         Toast.LENGTH_LONG).show();
@@ -1552,12 +1606,17 @@ public class MainActivity extends Activity {
                         importBox, status, autoConnect));
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    status.setText("Gagal mengambil config: "
+                    String why = "Gagal mengambil config: "
                             + (e.getMessage() == null ? "jaringan?"
-                                    : e.getMessage()));
-                    Toast.makeText(this, "Gagal mengambil config Serendib "
-                            + "Nodes. Kolom tetap bisa diisi manual.",
-                            Toast.LENGTH_LONG).show();
+                                    : e.getMessage());
+                    status.setText(why);
+                    if (autoConnect) {
+                        continueAutoReshuffle(why + ".");
+                    } else {
+                        Toast.makeText(this, "Gagal mengambil config "
+                                + "Serendib Nodes. Kolom tetap bisa "
+                                + "diisi manual.", Toast.LENGTH_LONG).show();
+                    }
                 });
             }
         }).start();
@@ -1643,6 +1702,7 @@ public class MainActivity extends Activity {
                                                 + "otomatis: "
                                                 + existing.name
                                                 + " — menguji Muse…");
+                                        autoReshuffleInFlight = false;
                                         VpsTunnelService.connect(this,
                                                 existing.id);
                                     } catch (Exception e) {
@@ -1654,6 +1714,10 @@ public class MainActivity extends Activity {
                             } catch (Exception e) {
                                 status.setText("Tautan dari situs tidak valid: "
                                         + e.getMessage());
+                                if (autoConnect) {
+                                    continueAutoReshuffle("Tautan config "
+                                            + "tidak valid.");
+                                }
                             }
                             dialog.dismiss();
                         }
@@ -1672,7 +1736,12 @@ public class MainActivity extends Activity {
         box.addView(web, webLp);
         Button cancel = Ui.pillButton(this, "Batal",
                 theme.sagePale, theme.dark ? theme.text : theme.primary);
-        cancel.setOnClickListener(v -> dialog.dismiss());
+        cancel.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (autoConnect && !done[0]) {
+                continueAutoReshuffle("Pemeriksaan config dibatalkan.");
+            }
+        });
         LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
         cancelLp.topMargin = Ui.dp(this, 10);
@@ -1693,9 +1762,19 @@ public class MainActivity extends Activity {
         // Batas tunggu pemeriksaan: 2 menit, sesudah itu beri tahu user.
         handler.postDelayed(() -> {
             if (!done[0] && dialog.isShowing()) {
-                hint.setText("Pemeriksaan belum selesai. Selesaikan "
-                        + "pemeriksaannya, atau tutup jendela ini lalu "
-                        + "ketuk Acak / Reshuffle untuk config lain.");
+                if (autoConnect) {
+                    // Jendela pemeriksaan tampil jelas selama 2 menit;
+                    // bila belum selesai, tutup dan lanjut config
+                    // berikutnya sendiri agar rantai tidak berhenti.
+                    dialog.dismiss();
+                    continueAutoReshuffle("Pemeriksaan config "
+                            + entry.suggestedName() + " belum selesai "
+                            + "dalam 2 menit.");
+                } else {
+                    hint.setText("Pemeriksaan belum selesai. Selesaikan "
+                            + "pemeriksaannya, atau tutup jendela ini lalu "
+                            + "ketuk Acak / Reshuffle untuk config lain.");
+                }
             }
         }, 120000);
     }

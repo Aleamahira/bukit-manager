@@ -320,7 +320,7 @@ public final class VpsTunnel {
                         + "), tetapi Muse tidak terjangkau lewat server "
                         + "ini (" + muse + "). Server config gratis ini "
                         + "kemungkinan ditolak Muse; mencoba config "
-                        + "India lain (Reshuffle otomatis).");
+                        + "lain lintas negara (Reshuffle otomatis).");
             }
         }
         if (exit == null) {
@@ -446,10 +446,61 @@ public final class VpsTunnel {
                     + "(KHTML, like Gecko) Chrome/120.0 Mobile "
                     + "Safari/537.36";
 
-    private static final class Probe {
+    static final class Probe {
         int code = -1;
         String error = "";
         String body = "";
+        String contentType = "";
+        String server = "";
+    }
+
+    /**
+     * 403 pada endpoint API tanpa cookie sesi BUKAN otomatis penolakan
+     * server/WAF: /api/auth/check memang bisa menjawab 403 JSON untuk
+     * permintaan tanpa sesi yang sah. Bukti dari HP Alea (1.2.8):
+     * halaman 200, aset 200, /api/session 401, /api/auth/check 403 —
+     * Muse jelas terjangkau, tetapi uji lama menyatakan gagal.
+     * 403 hanya dianggap penolakan bila buktinya mengarah ke
+     * WAF/region: body HTML/tantangan, atau teks blocked/region/
+     * cloudflare/captcha. 403 JSON aplikasi = endpoint menjawab.
+     */
+    static boolean api403IsWafBlock(Probe pr) {
+        if (pr.code != 403) return false;
+        String ct = pr.contentType == null ? ""
+                : pr.contentType.toLowerCase(java.util.Locale.ROOT);
+        String body = pr.body == null ? ""
+                : pr.body.toLowerCase(java.util.Locale.ROOT);
+        if (body.contains("cloudflare") || body.contains("captcha")
+                || body.contains("attention required")
+                || body.contains("not available in your region")
+                || body.contains("region") && body.contains("blocked")
+                || body.contains("access denied")
+                || body.contains("just a moment")) {
+            return true;
+        }
+        if (ct.contains("application/json")) return false;
+        String trimmed = body.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) return false;
+        // 403 HTML tanpa penanda JSON aplikasi: perlakukan sebagai
+        // blokir perantara/WAF sampai terbukti sebaliknya.
+        return ct.contains("text/html") || trimmed.startsWith("<");
+    }
+
+    static boolean apiProbeReachable(Probe pr) {
+        if (pr.code < 0 || pr.code >= 500) return false;
+        if (pr.code == 403) return !api403IsWafBlock(pr);
+        return true;
+    }
+
+    private static String probeEvidence(Probe pr) {
+        String ct = pr.contentType == null || pr.contentType.isEmpty()
+                ? "-" : pr.contentType;
+        String body = pr.body == null ? "" : pr.body.replaceAll("\\s+", " ").trim();
+        if (body.length() > 90) body = body.substring(0, 90) + "…";
+        return " [content-type=" + ct
+                + (pr.server == null || pr.server.isEmpty()
+                        ? "" : ", server=" + pr.server)
+                + (body.isEmpty() ? "" : ", body=" + body) + "]";
     }
 
     private static Probe probeViaProxy(String url, String method,
@@ -471,6 +522,10 @@ public final class VpsTunnel {
                 conn.getOutputStream().write("{}".getBytes(StandardCharsets.UTF_8));
             }
             pr.code = conn.getResponseCode();
+            pr.contentType = conn.getContentType() == null
+                    ? "" : conn.getContentType();
+            pr.server = conn.getHeaderField("Server") == null
+                    ? "" : conn.getHeaderField("Server");
             if (readBody) {
                 java.io.InputStream in = pr.code >= 400
                         ? conn.getErrorStream() : conn.getInputStream();
@@ -502,14 +557,16 @@ public final class VpsTunnel {
     }
 
     /**
-     * Uji DALAM Muse lewat proxy lokal (1.2.8). Halaman depan
+     * Uji DALAM Muse lewat proxy lokal (1.2.9). Halaman depan
      * muse.ai bisa 200 walau API/websocket ditolak server config
      * gratis — itulah sebab slot menampilkan "Ada masalah" walau
      * status terhubung. Uji endpoint yang benar-benar dipakai
      * aplikasi Muse web: halaman, aset statis, /api/session,
      * /api/auth/check, dan host websocket hatch.metaaivm.com.
-     * Tanpa cookie sesi: 401/400 pada API berarti terjangkau;
-     * 403/5xx/timeout berarti ditolak/gagal lewat server ini.
+     * Tanpa cookie sesi: 401/400 API berarti terjangkau, dan 403
+     * JSON aplikasi pada /api/auth/check juga terjangkau (bukti HP
+     * Alea 1.2.8). Hanya 403 berbukti WAF/region, 5xx, atau timeout
+     * yang berarti ditolak/gagal lewat server ini.
      */
     public static MuseTest testMuseDeepViaProxy() {
         StringBuilder detail = new StringBuilder();
@@ -535,18 +592,25 @@ public final class VpsTunnel {
             detail.append("; aset tidak ditemukan di HTML");
         }
         Probe session = probeViaProxy("https://muse.ai/api/session",
-                "GET", false);
+                "GET", true);
         detail.append("; /api/session ").append(probeLabel(session));
-        if (session.code == 403 || session.code >= 500 || session.code < 0) {
-            return new MuseTest("/api/session " + probeLabel(session),
-                    detail.toString());
+        if (session.code == 403) detail.append(probeEvidence(session));
+        if (!apiProbeReachable(session)) {
+            return new MuseTest("/api/session " + probeLabel(session)
+                    + probeEvidence(session), detail.toString());
         }
         Probe auth = probeViaProxy("https://muse.ai/api/auth/check",
-                "POST", false);
+                "POST", true);
         detail.append("; /api/auth/check ").append(probeLabel(auth));
-        if (auth.code == 403 || auth.code >= 500 || auth.code < 0) {
-            return new MuseTest("/api/auth/check " + probeLabel(auth),
-                    detail.toString());
+        if (auth.code == 403) {
+            detail.append(probeEvidence(auth));
+            if (!api403IsWafBlock(auth)) {
+                detail.append(" (403 auth tanpa sesi = terjangkau)");
+            }
+        }
+        if (!apiProbeReachable(auth)) {
+            return new MuseTest("/api/auth/check " + probeLabel(auth)
+                    + probeEvidence(auth), detail.toString());
         }
         // Host websocket chat Muse: harus terjangkau lewat tunnel
         // (respons HTTP apa pun selain 5xx = host menjawab).

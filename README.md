@@ -12,6 +12,23 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.2.9
+
+- **Reshuffle otomatis benar-benar berlanjut** — rantai tidak lagi
+  berhenti setelah 1 percobaan (penyebab lama: syarat kolom VPS
+  harus sudah terbangun, dedupe pesan error yang persis sama, dan
+  kegagalan ambil config/dialog pemeriksaan yang tidak melanjutkan
+  rantai). Sekarang setiap kegagalan lanjut ke config berikutnya
+  lintas negara (India, Singapura, Jepang, Belanda, Jerman) sampai
+  8 percobaan, dengan progres terlihat.
+- **Kriteria uji Muse diperbaiki** — HTTP 403 JSON dari
+  `/api/auth/check` tanpa cookie sesi adalah jawaban auth biasa dan
+  berarti Muse terjangkau (bukti: halaman 200, aset 200,
+  `/api/session` 401, `/api/auth/check` 403). Hanya 403 berbukti
+  WAF/region (HTML/tantangan/cloudflare/blocked), 5xx, atau timeout
+  yang dinyatakan gagal. Bukti content-type/server/body dicatat di
+  diagnostik.
+
 ## Baru di 1.2.8
 
 - **Uji Muse diperdalam per endpoint** — halaman depan muse.ai
@@ -336,14 +353,14 @@ pengguna sendiri.
 
 ## Cara Install
 
-1. Unduh `BukitManager-1.2.8.apk` dari halaman Releases.
+1. Unduh `BukitManager-1.2.9.apk` dari halaman Releases.
 2. Buka file APK di HP Android (minimal Android 9 / API 28). Izinkan
    "instal aplikasi dari sumber ini" bila diminta.
 3. Untuk **update**: instal APK baru **menimpa** versi lama, jangan
    uninstall — agar sesi login semua slot tetap tersimpan. Pengaturan,
    favorit, dan grup dari versi sebelumnya tetap terbawa.
 
-SHA-256 APK rilis 1.2.8: lihat catatan rilis v1.2.8 di GitHub.
+SHA-256 APK rilis 1.2.9: lihat catatan rilis v1.2.9 di GitHub.
 
 ## Cara Pakai
 
@@ -455,7 +472,7 @@ export KEYSTORE_PASSWORD='password-keystore-anda'
 ./build.sh
 ```
 
-Hasilnya `BukitManager-1.2.8.apk` di folder induk (bisa diubah lewat
+Hasilnya `BukitManager-1.2.9.apk` di folder induk (bisa diubah lewat
 environment `OUTPUT`).
 
 > **Penting soal keystore:** simpan keystore **di luar repo** dan jangan
@@ -475,5 +492,5 @@ build.sh                 script build APK end-to-end
 fetch-core.sh            unduh + verifikasi core Xray & AndroidX WebKit ke libs/
 ```
 
-Package: `com.bukit.manager` • versionName 1.2.8 • versionCode 14 •
+Package: `com.bukit.manager` • versionName 1.2.9 • versionCode 15 •
 minSdk 28 • targetSdk 34.
