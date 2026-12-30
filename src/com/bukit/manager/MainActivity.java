@@ -1334,18 +1334,6 @@ public class MainActivity extends Activity {
                 : "Ketuk Hubungkan pada profil di bawah untuk menyalakan "
                         + "tunnel bawaan Bukit Manager.",
                 12, theme.textMuted, false), marginTop(4));
-        if (tunnel) {
-            String[] preset = Store.regionPreset(Store.vpsCountry(this));
-            status.addView(Ui.text(this,
-                    "\uD83C\uDF0F Saran wilayah: nyalakan \u201CPreset wilayah "
-                            + "mengikuti negara VPS\u201D di dialog Edit slot "
-                            + "(menu \u22EE kartu akun \u2192 Edit \u2192 Mode wilayah "
-                            + SerendibFetcher.countryName(Store.vpsCountry(this))
-                            + ") agar timezone " + preset[0] + " + bahasa "
-                            + preset[1] + " selaras dengan IP keluar tunnel, "
-                            + "bukan timezone/bahasa perangkat.",
-                    12, theme.textMuted, false), marginTop(6));
-        }
         LinearLayout statusBtns = new LinearLayout(this);
         statusBtns.setOrientation(LinearLayout.HORIZONTAL);
         Button checkIp = Ui.pillButton(this, "Periksa IP keluar", theme.primary,

@@ -722,44 +722,17 @@ public abstract class SlotActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
-        // Geolokasi dimatikan: slot tidak mengirim posisi perangkat.
-        s.setGeolocationEnabled(false);
         // Samarkan penanda WebView agar halaman login tidak menolak.
         String ua = s.getUserAgentString();
         if (ua != null) s.setUserAgentString(ua.replace("; wv", ""));
 
-        // Hook kuota sejak document-start (1.3.2): hook yang baru
-        // dipasang di onPageStarted/evaluateJavascript terlambat —
-        // respons kuota awal halaman Muse sudah lewat. Pola
-        // muse-switcher: bridge dipasang sebelum script halaman jalan.
-        try {
-            if (androidx.webkit.WebViewFeature.isFeatureSupported(
-                    androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                java.util.Set<String> origins = new java.util.HashSet<>();
-                origins.add("https://muse.ai");
-                origins.add("https://*.muse.ai");
-                origins.add("https://claude.ai");
-                origins.add("https://*.claude.ai");
-                origins.add("https://gemini.google.com");
-                origins.add("https://chatgpt.com");
-                origins.add("https://*.chatgpt.com");
-                StringBuilder docJs = new StringBuilder();
-                if (Store.slotPlatform(this, slotNumber())
-                        == Store.PLATFORM_MUSE) {
-                    docJs.append(quotaHookJs()).append(";");
-                }
-                String tz = Store.effectiveTimezone(this, slotNumber());
-                if (!tz.isEmpty()) docJs.append(timezoneJs(tz)).append(";");
-                String lang = Store.effectiveLanguage(this, slotNumber());
-                if (!lang.isEmpty()) docJs.append(languageJs(lang)).append(";");
-                if (docJs.length() > 0) {
-                    androidx.webkit.WebViewCompat
-                            .addDocumentStartJavaScript(webView,
-                                    docJs.toString(), origins);
-                }
-            }
-        } catch (Exception ignored) {
-        }
+        // Sinyal wilayah seperti 1.3.0 (1.3.8): TIDAK ada hook
+        // document-start dan tidak ada override timezone/bahasa
+        // secara bawaan. Hook kuota dipasang belakangan dari
+        // scrapeTokenInfo setelah halaman termuat, seperti 1.3.0,
+        // agar tidak mengubah sinyal halaman sejak awal. Override
+        // timezone/bahasa hanya bila user menyalakannya manual
+        // (opt-in) di dialog Edit slot, diterapkan di onPageStarted.
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -784,9 +757,6 @@ public abstract class SlotActivity extends Activity {
             public void onPageStarted(WebView view, String url,
                                       android.graphics.Bitmap favicon) {
                 pageLoaded = false;
-                // Pasang hook kuota sedini mungkin agar respons kuota
-                // awal halaman ikut tertangkap (1.3.1).
-                installQuotaHook();
                 String tz = Store.effectiveTimezone(SlotActivity.this,
                         slotNumber());
                 if (!tz.isEmpty()) {

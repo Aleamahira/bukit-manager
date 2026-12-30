@@ -12,6 +12,28 @@ terpisah (proses `:slotN` + `WebView.setDataDirectorySuffix`), sehingga
 cookie dan sesi login antar slot tidak tercampur. Akun disiapkan oleh
 pengguna sendiri.
 
+## Baru di 1.3.8
+
+- **Sinyal wilayah dikembalikan seperti 1.3.0** — laporan Alea:
+  APK baru masih terdeteksi wilayahnya (video Muse terkunci),
+  sedangkan 1.3.0 tadi biasa/tembus. Beda paling mencurigakan
+  sejak 1.3.0 adalah hook document-start (1.3.2: intersep
+  fetch/XHR/WebSocket kuota sebelum script halaman jalan) dan
+  override timezone (1.3.2) + bahasa halaman (1.3.7) yang
+  membuat sinyal halaman tidak wajar/tidak selaras (Intl dan
+  navigator.language diubah, tetapi Accept-Language dan sinyal
+  perangkat lain tetap Indonesia). Di 1.3.8 hook document-start
+  dihapus — hook kuota dipasang belakangan setelah halaman
+  termuat seperti 1.3.0 — preset wilayah/bahasa/kunci timezone
+  yang sempat menyala dimatikan sekali jalan lewat migrasi dan
+  jadi opt-in manual saja di dialog Edit slot, dan saran preset
+  otomatis di kartu status VPS dihapus. Routing tunnel Xray
+  (DNS detour, sniffing, mux mati, blokir QUIC, UseIPv4,
+  domainStrategy AsIs) tidak berubah sejak 1.2.8, jadi sama
+  dengan 1.3.0 dan dipertahankan. Bypass proxy hanya untuk
+  domain sumber config/pemeriksaan (1.3.6), bukan muse.ai.
+  Belum terbukti video tembus lagi sampai diuji di perangkat.
+
 ## Baru di 1.3.7
 
 - **Preset wilayah mengikuti negara VPS** — dialog Edit slot kini

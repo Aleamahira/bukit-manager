@@ -601,11 +601,11 @@ public final class Ui {
         box.addView(regionBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 44)));
         box.addView(text(ctx,
-                "Preset wilayah mengunci timezone + bahasa halaman "
-                        + "mengikuti negara VPS terpilih di tab VPS, agar "
-                        + "sinyal wilayah halaman selaras dengan IP keluar "
-                        + "tunnel. Ini menyelaraskan sinyal, bukan jaminan "
-                        + "fitur wilayah akun terbuka.",
+                "Opsional (opt-in, bawaan mati seperti 1.3.0): preset "
+                        + "wilayah mengunci timezone + bahasa halaman "
+                        + "mengikuti negara VPS. Override ini bisa membuat "
+                        + "sinyal halaman tidak wajar; nyalakan hanya bila "
+                        + "perlu. Bukan jaminan fitur wilayah terbuka.",
                 11, th.textMuted, false), topMargin(ctx, 6));
 
         CheckBox favBox = new CheckBox(ctx);

@@ -321,6 +321,23 @@ public final class Store {
         else p.setProperty("lang_" + slot, lang);
         saveSettings(ctx, p);
     }
+    /**
+     * Migrasi 1.3.8 sekali jalan: kembalikan sinyal wilayah slot ke
+     * perilaku 1.3.0. Preset wilayah/bahasa/kunci timezone yang
+     * sempat dinyalakan di 1.3.2-1.3.7 dimatikan; user boleh
+     * menyalakannya lagi manual (opt-in) di dialog Edit slot.
+     */
+    public static void migrateRegionSignals138(Context ctx) {
+        Properties p = loadSettings(ctx);
+        if ("1".equals(p.getProperty("region_reset_138"))) return;
+        for (int i = 1; i <= SLOT_COUNT; i++) {
+            p.remove("region_" + i);
+            p.remove("lang_" + i);
+            p.remove("tz_" + i);
+        }
+        p.setProperty("region_reset_138", "1");
+        saveSettings(ctx, p);
+    }
     /** Preset wilayah otomatis mengikuti negara VPS terpilih. */
     public static boolean slotRegionAuto(Context ctx, int slot) {
         return "1".equals(loadSettings(ctx).getProperty("region_" + slot));
