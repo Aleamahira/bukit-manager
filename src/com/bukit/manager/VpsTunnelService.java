@@ -73,7 +73,59 @@ public class VpsTunnelService extends Service {
                 if (target == null) {
                     throw new Exception("Belum ada profil VPS tersimpan.");
                 }
-                VpsTunnel.State s = VpsTunnel.connect(this, target);
+                // Urutan percobaan: profil pilihan dulu, lalu profil
+                // tersimpan lain (maks. 4). Bila server jalan tetapi
+                // Muse menolaknya, otomatis lanjut ke profil
+                // berikutnya; profil yang lolos uji Muse yang dipakai
+                // dan dijadikan aktif.
+                java.util.List<VpsProfile> attempts =
+                        new java.util.ArrayList<>();
+                attempts.add(target);
+                for (VpsProfile p : data.profiles) {
+                    if (!p.id.equals(target.id) && attempts.size() < 4) {
+                        attempts.add(p);
+                    }
+                }
+                VpsTunnel.State s = null;
+                Exception lastFailure = null;
+                for (int i = 0; i < attempts.size(); i++) {
+                    VpsProfile attempt = attempts.get(i);
+                    VpsTunnel.writeProgress(this, attempt.name,
+                            "Percobaan " + (i + 1) + " dari "
+                                    + attempts.size() + ": "
+                                    + attempt.name
+                                    + " — menguji IP keluar + Muse…");
+                    startForegroundWith("Menghubungkan ("
+                            + (i + 1) + "/" + attempts.size() + "): "
+                            + attempt.name);
+                    try {
+                        s = VpsTunnel.connect(this, attempt);
+                        if (!attempt.id.equals(data.activeId)) {
+                            data.activeId = attempt.id;
+                            try {
+                                VpsProfile.save(this, data);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        break;
+                    } catch (Exception e) {
+                        lastFailure = e;
+                        String msg = e.getMessage() == null
+                                ? "" : e.getMessage();
+                        boolean museFail = msg.startsWith(
+                                VpsTunnel.MUSE_FAIL_PREFIX);
+                        if (!museFail && i + 1 < attempts.size()) {
+                            // Server mati total: tetap coba profil lain.
+                            continue;
+                        }
+                        if (i + 1 >= attempts.size()) throw e;
+                    }
+                }
+                if (s == null) {
+                    throw lastFailure == null
+                            ? new Exception("Gagal menghubungkan tunnel.")
+                            : lastFailure;
+                }
                 startForegroundWith("Terhubung: " + s.profileName
                         + " • IP " + s.exitIp);
                 startHeartbeat();

@@ -24,8 +24,16 @@ public final class XrayConfig {
 
         JSONObject dns = new JSONObject();
         JSONArray dnsServers = new JSONArray();
-        dnsServers.put("1.1.1.1");
-        dnsServers.put("8.8.8.8");
+        // DNS lewat tunnel (detour proxy), bukan jalur langsung:
+        // resolusi langsung bisa bocor/mengembalikan alamat yang
+        // tidak cocok dengan wilayah server dan membuat halaman
+        // Muse error walau IP keluar sudah terbaca negara server.
+        for (String addr : new String[]{"1.1.1.1", "8.8.8.8"}) {
+            JSONObject server = new JSONObject();
+            server.put("address", addr);
+            server.put("detour", "proxy");
+            dnsServers.put(server);
+        }
         dns.put("servers", dnsServers);
         dns.put("queryStrategy", "UseIPv4");
         root.put("dns", dns);
@@ -39,6 +47,7 @@ public final class XrayConfig {
         JSONObject httpSettings = new JSONObject();
         httpSettings.put("allowTransparent", false);
         http.put("settings", httpSettings);
+        http.put("sniffing", sniffing());
         inbounds.put(http);
 
         JSONObject socks = new JSONObject();
@@ -50,6 +59,7 @@ public final class XrayConfig {
         socksSettings.put("auth", "noauth");
         socksSettings.put("udp", true);
         socks.put("settings", socksSettings);
+        socks.put("sniffing", sniffing());
         inbounds.put(socks);
         root.put("inbounds", inbounds);
 
@@ -76,6 +86,18 @@ public final class XrayConfig {
         root.put("routing", routing);
 
         return root.toString();
+    }
+
+    private static JSONObject sniffing() throws Exception {
+        JSONObject sniffing = new JSONObject();
+        sniffing.put("enabled", true);
+        JSONArray dest = new JSONArray();
+        dest.put("http");
+        dest.put("tls");
+        dest.put("quic");
+        sniffing.put("destOverride", dest);
+        sniffing.put("routeOnly", false);
+        return sniffing;
     }
 
     private static JSONObject outbound(VpsProfile p) throws Exception {
@@ -180,6 +202,12 @@ public final class XrayConfig {
         }
 
         out.put("streamSettings", stream);
+        // Mux dimatikan eksplisit: tidak kompatibel dengan flow
+        // xtls-rprx-vision dan bisa membuat koneksi panjang
+        // (websocket Muse) putus di server gratis.
+        JSONObject mux = new JSONObject();
+        mux.put("enabled", false);
+        out.put("mux", mux);
         return out;
     }
 }

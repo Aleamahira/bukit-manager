@@ -64,6 +64,8 @@ public final class VpsTunnel {
         public String profileName = "";
         public String exitIp = "";
         public String lastError = "";
+        /** Progres percobaan hubungkan (ditampilkan di kartu status). */
+        public String progress = "";
         public long updatedAt = 0;
         /** Terakhir core terbukti hidup (heartbeat service / tes IP). */
         public long heartbeatAt = 0;
@@ -95,6 +97,7 @@ public final class VpsTunnel {
             s.profileName = o.optString("profileName", "");
             s.exitIp = o.optString("exitIp", "");
             s.lastError = o.optString("lastError", "");
+            s.progress = o.optString("progress", "");
             s.updatedAt = o.optLong("updatedAt", 0);
             s.heartbeatAt = o.optLong("heartbeatAt", s.updatedAt);
         } catch (Exception ignored) {
@@ -120,6 +123,7 @@ public final class VpsTunnel {
             o.put("profileName", s.profileName);
             o.put("exitIp", s.exitIp);
             o.put("lastError", s.lastError);
+            o.put("progress", s.progress);
             o.put("updatedAt", System.currentTimeMillis());
             o.put("heartbeatAt", s.heartbeatAt);
             try (FileOutputStream out = new FileOutputStream(stateFile(ctx))) {
@@ -166,6 +170,19 @@ public final class VpsTunnel {
         State s = readState(ctx);
         return "connecting".equals(s.phase)
                 && System.currentTimeMillis() - s.updatedAt < 120000;
+    }
+
+    /** Penanda kegagalan khusus: server jalan tapi Muse menolak/gagal. */
+    public static final String MUSE_FAIL_PREFIX = "MUSE_GAGAL: ";
+
+    public static void writeProgress(Context ctx, String profileName,
+                                     String progress) {
+        State s = readState(ctx);
+        s.phase = "connecting";
+        s.running = false;
+        s.profileName = profileName == null ? s.profileName : profileName;
+        s.progress = progress == null ? "" : progress;
+        writeState(ctx, s);
     }
 
     /** Tulis keadaan gagal: status konsisten + alasan tampil di UI. */
@@ -250,6 +267,22 @@ public final class VpsTunnel {
                     + XrayConfig.HTTP_PORT + ". Coba hubungkan lagi.");
         }
         String exit = fetchExitIpViaProxy();
+        if (exit != null) {
+            // IP keluar saja belum cukup: server gratis bisa saja
+            // memblokir/ditolak Muse ("Ada masalah"). Buktikan
+            // https://muse.ai benar-benar terjangkau lewat tunnel
+            // sebelum menyatakan terhubung.
+            String muse = testMuseViaProxy();
+            if (muse != null) {
+                stopCoreLocked();
+                throw new Exception(MUSE_FAIL_PREFIX + "Server "
+                        + profile.host + " terhubung (IP keluar " + exit
+                        + "), tetapi Muse tidak terjangkau lewat server "
+                        + "ini (" + muse + "). Server config gratis ini "
+                        + "kemungkinan ditolak Muse; mencoba config "
+                        + "India lain (Reshuffle otomatis).");
+            }
+        }
         if (exit == null) {
             stopCoreLocked();
             throw new Exception("Core jalan, tetapi tes IP keluar lewat "
@@ -315,9 +348,22 @@ public final class VpsTunnel {
      * sebelum halaman dimuat, dan lagi saat broadcast perubahan tiba.
      */
     public static void applyWebViewProxy(Context ctx) {
+        applyWebViewProxy(ctx, null);
+    }
+
+    /**
+     * Sama seperti applyWebViewProxy, tetapi onDone dipanggil SETELAH
+     * ProxyController benar-benar selesai memasang/mencabut proxy.
+     * Reload slot WAJIB menunggu callback ini: reload yang balapan
+     * dengan pemasangan/pencabutan proxy membuat halaman error /
+     * "tidak tersedia" sampai user refresh manual (laporan 1.2.6).
+     */
+    public static void applyWebViewProxy(Context ctx, Runnable onDone) {
+        Runnable done = onDone == null ? () -> { } : onDone;
         try {
             if (!WebViewFeature.isFeatureSupported(
                     WebViewFeature.PROXY_OVERRIDE)) {
+                done.run();
                 return;
             }
             // Proxy HANYA dipasang bila tunnel terbukti aktif
@@ -331,14 +377,46 @@ public final class VpsTunnel {
                         .addBypassRule("localhost")
                         .build();
                 ProxyController.getInstance().setProxyOverride(
-                        config, MAIN_EXECUTOR, () -> { });
+                        config, MAIN_EXECUTOR, done);
             } else {
                 ProxyController.getInstance().clearProxyOverride(
-                        MAIN_EXECUTOR, () -> { });
+                        MAIN_EXECUTOR, done);
             }
         } catch (Throwable ignored) {
             // WebView lama tanpa ProxyController: slot tetap jalan
             // tanpa proxy; saklar Wajib VPS menahan slot bila perlu.
+            done.run();
+        }
+    }
+
+    /**
+     * Uji https://muse.ai lewat proxy lokal. Mengembalikan null
+     * bila terjangkau (HTTP < 400 atau redirect), atau alasan
+     * singkat bila gagal/ditolak. Panggil dari thread latar.
+     */
+    public static String testMuseViaProxy() {
+        Proxy proxy = new Proxy(Proxy.Type.HTTP,
+                new InetSocketAddress("127.0.0.1", XrayConfig.HTTP_PORT));
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://muse.ai/")
+                    .openConnection(proxy);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+                            + "(KHTML, like Gecko) Chrome/120.0 Mobile "
+                            + "Safari/537.36");
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 400) return null;
+            return "HTTP " + code;
+        } catch (Exception e) {
+            String m = e.getMessage();
+            return m == null || m.isEmpty()
+                    ? e.getClass().getSimpleName() : m;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 

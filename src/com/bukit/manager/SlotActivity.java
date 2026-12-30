@@ -74,6 +74,14 @@ public abstract class SlotActivity extends Activity {
     /** True sekali setelah reset dibersihkan: jangan catat "terakhir dibuka". */
     private boolean skipMarkOpenedOnce = false;
     private boolean leavingAfterReset = false;
+    /** Tanda tangan keadaan proxy terakhir yang sudah diterapkan+reload. */
+    private String lastProxySignature = "";
+    private boolean museErrorHintShown = false;
+
+    private String proxySignature() {
+        VpsTunnel.State s = VpsTunnel.readState(this);
+        return s.phase + "|" + s.profileId + "|" + s.exitIp;
+    }
 
     // Tombol menu melayang kecil + panelnya (tidak tampil terus-menerus).
     private FrameLayout rootView;
@@ -117,12 +125,22 @@ public abstract class SlotActivity extends Activity {
                 // bukan halaman putih.
                 if (Store.wajibVps(SlotActivity.this)
                         && !Store.isTunnelActive(SlotActivity.this)) {
-                    VpsTunnel.applyWebViewProxy(SlotActivity.this);
-                    recreate();
+                    VpsTunnel.applyWebViewProxy(SlotActivity.this,
+                            () -> recreate());
                     return;
                 }
-                VpsTunnel.applyWebViewProxy(SlotActivity.this);
-                if (webView != null) webView.reload();
+                // Reload SEKALI, dan hanya setelah ProxyController
+                // selesai memasang/mencabut proxy (callback). Reload
+                // yang balapan membuat halaman "tidak tersedia"
+                // sampai user refresh manual. Tanda tangan keadaan
+                // mencegah reload berulang untuk broadcast yang sama.
+                String signature = proxySignature();
+                if (signature.equals(lastProxySignature)) return;
+                lastProxySignature = signature;
+                museErrorHintShown = false;
+                VpsTunnel.applyWebViewProxy(SlotActivity.this, () -> {
+                    if (webView != null) webView.reload();
+                });
             } else if (Store.ACTION_RESET_SLOT.equals(intent.getAction())
                     && intent.getIntExtra("slot", 0) == slotNumber()) {
                 // Profil slot ini di-reset dari dashboard/dialog Edit saat
@@ -354,7 +372,6 @@ public abstract class SlotActivity extends Activity {
         column.addView(progress, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 3)));
 
-        VpsTunnel.applyWebViewProxy(this);
         webView = new WebView(this);
         setupWebView();
         column.addView(webView, new LinearLayout.LayoutParams(
@@ -377,16 +394,22 @@ public abstract class SlotActivity extends Activity {
             registerReceiver(broadcastReceiver, filter);
         }
 
-        if (resetPending) {
-            // Bersihkan cookie/localStorage/cache slot ini SEBELUM memuat
-            // halaman platform (kini Muse), jangan pulihkan state lama.
-            clearSessionData();
-            webView.loadUrl(homeUrl());
-        } else if (savedInstanceState == null) {
-            webView.loadUrl(homeUrl());
-        } else {
-            webView.restoreState(savedInstanceState);
-        }
+        // Pasang/cabut proxy DULU, muat halaman setelah callback-nya
+        // selesai, agar muatan pertama tidak balapan dengan proxy.
+        lastProxySignature = proxySignature();
+        VpsTunnel.applyWebViewProxy(this, () -> {
+            if (webView == null) return;
+            if (resetPending) {
+                // Bersihkan cookie/localStorage/cache slot ini SEBELUM
+                // memuat halaman platform, jangan pulihkan state lama.
+                clearSessionData();
+                webView.loadUrl(homeUrl());
+            } else if (savedInstanceState == null) {
+                webView.loadUrl(homeUrl());
+            } else {
+                webView.restoreState(savedInstanceState);
+            }
+        });
     }
 
 
@@ -647,15 +670,21 @@ public abstract class SlotActivity extends Activity {
                 view.postDelayed(() -> {
                     if (pageLoaded || webView == null) return;
                     if (!VpsTunnel.isActive(SlotActivity.this)) {
-                        VpsTunnel.applyWebViewProxy(SlotActivity.this);
                         if (Store.wajibVps(SlotActivity.this)) {
-                            recreate();
+                            VpsTunnel.applyWebViewProxy(
+                                    SlotActivity.this, () -> recreate());
                         } else {
                             Toast.makeText(SlotActivity.this,
                                     "Tunnel tidak aktif, halaman dimuat "
                                             + "ulang tanpa proxy.",
                                     Toast.LENGTH_LONG).show();
-                            webView.reload();
+                            lastProxySignature = proxySignature();
+                            VpsTunnel.applyWebViewProxy(
+                                    SlotActivity.this, () -> {
+                                        if (webView != null) {
+                                            webView.reload();
+                                        }
+                                    });
                         }
                     } else {
                         Toast.makeText(SlotActivity.this,
@@ -688,6 +717,29 @@ public abstract class SlotActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
+                // Halaman error Muse ("Ada masalah") saat tunnel aktif
+                // biasanya berarti server config gratis ditolak Muse:
+                // beri petunjuk sekali, tanpa menutupi kotak chat.
+                if (!museErrorHintShown
+                        && VpsTunnel.isActive(SlotActivity.this)) {
+                    view.postDelayed(() -> view.evaluateJavascript(
+                            "(function(){return document.body?"
+                                    + "document.body.innerText.slice(0,400):'';})()",
+                            value -> {
+                                if (value != null
+                                        && value.contains("Ada masalah")
+                                        && !museErrorHintShown) {
+                                    museErrorHintShown = true;
+                                    Toast.makeText(SlotActivity.this,
+                                            "Muse menolak server VPS ini. "
+                                                    + "Buka tab VPS, ketuk "
+                                                    + "Reshuffle untuk config "
+                                                    + "India lain, lalu "
+                                                    + "Hubungkan lagi.",
+                                            Toast.LENGTH_LONG).show();
+                                }
+                            }), 2500);
+                }
                 progress.setVisibility(ProgressBar.GONE);
                 CookieManager.getInstance().flush();
                 // Kirim broadcast pending untuk slot ini setelah halaman termuat.

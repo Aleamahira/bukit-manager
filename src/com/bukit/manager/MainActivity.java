@@ -53,7 +53,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard Bukit Manager 1.2.6 — tampilan grid gaya referensi user
+ * Dashboard Bukit Manager 1.2.7 — tampilan grid gaya referensi user
  * (tema Bukit Pro gelap hijau + lime, tema lain tetap tersedia).
  * Halaman Akun (ringkasan + tab platform Muse/Claude/Gemini/ChatGPT,
  * grid 2 kolom kartu akun: foto profil, status, sisa token manual,
@@ -73,6 +73,12 @@ public class MainActivity extends Activity {
     private int pendingPhotoSlot = 0;
     private String lastSerendibId = "";   // config terakhir dari tombol Tambahkan/Reshuffle
     private String lastSerendibProtocol = "vmess";
+    // Reshuffle otomatis bila Muse menolak server (maks. 3 config baru).
+    private int autoReshuffleTries = 0;
+    private String lastHandledTunnelError = "";
+    private EditText vpsNameBox;
+    private EditText vpsImportBox;
+    private TextView vpsFetchStatus;
 
     private static final String[] TAB_LABELS = {"Akun", "Monitor", "VPS", "Sesi", "Pengaturan"};
     private static final String[] TAB_ICONS = {"\uD83D\uDC64", "\uD83D\uDCC8",
@@ -950,6 +956,26 @@ public class MainActivity extends Activity {
                                 Toast.LENGTH_LONG).show();
                     }
                     if (tab == 2) showTab(2);
+                    // Muse menolak server ini: reshuffle otomatis ke
+                    // config India lain (maks. 3 kali), impor + hubungkan
+                    // sendiri. Pemeriksaan situs tetap diselesaikan user
+                    // di jendela yang muncul bila diminta.
+                    if (error != null
+                            && error.startsWith(VpsTunnel.MUSE_FAIL_PREFIX)
+                            && !error.equals(lastHandledTunnelError)
+                            && autoReshuffleTries < 3
+                            && vpsNameBox != null) {
+                        lastHandledTunnelError = error;
+                        autoReshuffleTries++;
+                        Toast.makeText(MainActivity.this,
+                                "Muse menolak server itu. Mengacak config "
+                                        + "India lain otomatis (percobaan "
+                                        + autoReshuffleTries + " dari 3)…",
+                                Toast.LENGTH_LONG).show();
+                        fetchSerendib(lastSerendibProtocol, true,
+                                vpsNameBox, vpsImportBox, vpsFetchStatus,
+                                true);
+                    }
                 }
             };
 
@@ -990,6 +1016,11 @@ public class MainActivity extends Activity {
             status.addView(Ui.text(this,
                     "Terakhir gagal: " + tunnelState.lastError,
                     13, Ui.dangerColor(theme), false), marginTop(6));
+        }
+        if (connecting && tunnelState.progress != null
+                && !tunnelState.progress.isEmpty()) {
+            status.addView(Ui.text(this, tunnelState.progress, 13,
+                    theme.textMuted, false), marginTop(6));
         }
         TextView exitIp = Ui.text(this, tunnel
                         && !tunnelState.exitIp.isEmpty()
@@ -1116,6 +1147,9 @@ public class MainActivity extends Activity {
         EditText importBox = Ui.input(this, theme,
                 "Tempel tautan vmess:// atau vless:// di sini");
         TextView fetchStatus = Ui.text(this, "", 12, theme.textMuted, false);
+        vpsNameBox = nameBox;
+        vpsImportBox = importBox;
+        vpsFetchStatus = fetchStatus;
         LinearLayout addRow = new LinearLayout(this);
         addRow.setOrientation(LinearLayout.HORIZONTAL);
         String[][] addKinds = {{"+ Profil baru", "vmess"},
@@ -1309,8 +1343,10 @@ public class MainActivity extends Activity {
                     VpsProfile.save(this, fresh);
                 } catch (Exception ignored) {
                 }
+                autoReshuffleTries = 0;
+                lastHandledTunnelError = "";
                 Toast.makeText(this, "Menghubungkan \u201C" + profile.name
-                        + "\u201D\u2026 tes IP keluar berjalan.",
+                        + "\u201D\u2026 menguji IP keluar + Muse.",
                         Toast.LENGTH_LONG).show();
                 VpsTunnelService.connect(this, profile.id);
             }
@@ -1393,6 +1429,13 @@ public class MainActivity extends Activity {
     private void fetchSerendib(String protocol, boolean reshuffle,
                                EditText nameBox, EditText importBox,
                                TextView status) {
+        fetchSerendib(protocol, reshuffle, nameBox, importBox, status,
+                false);
+    }
+
+    private void fetchSerendib(String protocol, boolean reshuffle,
+                               EditText nameBox, EditText importBox,
+                               TextView status, boolean autoConnect) {
         status.setText(reshuffle
                 ? "Mengacak config India lain dari Serendib Nodes\u2026"
                 : "Mengambil config India ping terkecil dari Serendib Nodes\u2026");
@@ -1418,7 +1461,7 @@ public class MainActivity extends Activity {
                 }
                 final SerendibFetcher.Entry chosen = pick;
                 runOnUiThread(() -> openSerendibConfig(chosen, nameBox,
-                        importBox, status));
+                        importBox, status, autoConnect));
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     status.setText("Gagal mengambil config: "
@@ -1434,7 +1477,7 @@ public class MainActivity extends Activity {
 
     private void openSerendibConfig(SerendibFetcher.Entry entry,
                                     EditText nameBox, EditText importBox,
-                                    TextView status) {
+                                    TextView status, boolean autoConnect) {
         lastSerendibId = entry.id;
         lastSerendibProtocol = entry.protocol;
         nameBox.setText(entry.suggestedName());
@@ -1477,7 +1520,7 @@ public class MainActivity extends Activity {
                                 || uri.startsWith("vless://")) {
                             done[0] = true;
                             try {
-                                VpsProfile.parse(uri);
+                                VpsProfile parsed = VpsProfile.parse(uri);
                                 importBox.setText(uri);
                                 nameBox.setText(entry.suggestedName());
                                 status.setText("Terisi otomatis: "
@@ -1488,6 +1531,38 @@ public class MainActivity extends Activity {
                                 Toast.makeText(this, "Config terisi otomatis: "
                                         + entry.suggestedName(),
                                         Toast.LENGTH_LONG).show();
+                                if (autoConnect) {
+                                    // Reshuffle otomatis: simpan profil
+                                    // ini, jadikan aktif, langsung
+                                    // hubungkan + uji Muse lagi.
+                                    try {
+                                        parsed.name = entry.suggestedName();
+                                        VpsProfile.StoreData data =
+                                                VpsProfile.load(this);
+                                        VpsProfile existing = null;
+                                        for (VpsProfile e : data.profiles) {
+                                            if (e.link.equals(parsed.link)) {
+                                                existing = e;
+                                            }
+                                        }
+                                        if (existing == null) {
+                                            data.profiles.add(parsed);
+                                            existing = parsed;
+                                        }
+                                        data.activeId = existing.id;
+                                        VpsProfile.save(this, data);
+                                        status.setText("Menghubungkan "
+                                                + "otomatis: "
+                                                + existing.name
+                                                + " — menguji Muse…");
+                                        VpsTunnelService.connect(this,
+                                                existing.id);
+                                    } catch (Exception e) {
+                                        status.setText("Gagal menyimpan/"
+                                                + "menghubungkan config "
+                                                + "baru: " + e.getMessage());
+                                    }
+                                }
                             } catch (Exception e) {
                                 status.setText("Tautan dari situs tidak valid: "
                                         + e.getMessage());
